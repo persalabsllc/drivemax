@@ -30,6 +30,8 @@ import {
   fileSize,
 } from "../lib/vault-documents";
 import { DocumentUpload } from "./DocumentUpload";
+import { jacketFiles, saleForFile } from "../lib/jacket-files";
+import { InspectionBundle } from "./InspectionBundle";
 import { Modal, Empty } from "./ui";
 const dateLabel = (v?: string) =>
   v
@@ -684,6 +686,17 @@ export function DocumentVault({
             </dl>
             {selected.notes && (
               <p className="vault-document-notes">{selected.notes}</p>
+            )}
+            {selected.opportunity_id && canDesk(ws.member.role) && (
+              <InspectionBundle
+                opportunity={selected.opportunity_id}
+                files={jacketFiles(
+                  ws,
+                  selected.opportunity_id,
+                  saleForFile(ws, selected),
+                )}
+                demo={demo}
+              />
             )}
             <div className="vault-detail-footer">
               <span>

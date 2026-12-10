@@ -33,12 +33,17 @@ export async function GET(req: NextRequest) {
     return json({ error: "License files are temporarily unavailable." }, 503);
   if (permission.data !== true)
     return json({ error: "Assigned salesperson or manager required." }, 403);
-  const { data, error } = await d
+  const cutoff = req.nextUrl.searchParams.get("as_of");
+  if (cutoff && !z.iso.datetime({ offset: true }).safeParse(cutoff).success)
+    return json({ error: "Invalid closing date." }, 400);
+  let lookup = d
     .from("dmcrm_deal_files")
     .select("id,license_portrait,created_at")
     .eq("org_id", s.org_id)
     .eq("customer_id", parsed.data)
-    .eq("license_capture", true)
+    .eq("license_capture", true);
+  if (cutoff) lookup = lookup.lte("created_at", cutoff);
+  const { data, error } = await lookup
     .order("created_at", { ascending: false })
     .order("id")
     .limit(1)

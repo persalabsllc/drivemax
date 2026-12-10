@@ -1,5 +1,6 @@
 "use client";
 import { ProtectionFund } from "./ProtectionFund";
+import { BusinessOffice } from "./BusinessOffice";
 import { CompanyChecks } from "./CompanyChecks";
 import { canPrintCompanyChecks } from "../lib/company-checks";
 import { useState } from "react";
@@ -32,19 +33,20 @@ const names: Record<Report, string> = {
   products: "F&I product profit",
   trades: "Trade ACV & allowances",
   commissions: "Commission sheets",
-  wholesale: "Wholesale trades",
+  wholesale: "Wholesale sales",
   unwound: "Unwound deal history",
 };
 type Row = { id: string; cells: (string | number | null)[]; sale?: Sale };
-export function Accounting(props: { ws: Workspace; run: RunCommand; busy: boolean; demo: boolean }) {
-  const [tab, setTab] = useState<"reports" | "checks">("reports");
+export function Accounting(props: { ws: Workspace; run: RunCommand; busy: boolean; demo: boolean; onRefresh?: () => Promise<void> }) {
+  const [tab, setTab] = useState<"reports" | "checks" | "office">("reports");
   const owner = canPrintCompanyChecks(props.ws.member.role);
   return <>
-    {owner && <div className="ops-report-tabs checks-nav" aria-label="Accounting sections">
+    {<div className="ops-report-tabs checks-nav" aria-label="Accounting sections">
       <button className={tab === "reports" ? "chosen" : ""} onClick={() => setTab("reports")}><BarChart3 size={16} /> Reports & claims fund</button>
-      <button className={tab === "checks" ? "chosen" : ""} onClick={() => setTab("checks")}><Printer size={16} /> Company checks</button>
+      <button className={tab === "office" ? "chosen" : ""} onClick={() => setTab("office")}>Business office</button>
+      {owner && <button className={tab === "checks" ? "chosen" : ""} onClick={() => setTab("checks")}><Printer size={16} /> Company checks</button>}
     </div>}
-    {owner && tab === "checks" ? <CompanyChecks role={props.ws.member.role} demo={props.demo} /> : <AccountingReports {...props} />}
+    {tab === "office" ? <BusinessOffice ws={props.ws} demo={props.demo} onRefresh={props.onRefresh} /> : owner && tab === "checks" ? <CompanyChecks role={props.ws.member.role} demo={props.demo} /> : <AccountingReports {...props} />}
   </>;
 }
 function AccountingReports({
@@ -203,10 +205,14 @@ function AccountingReports({
       ],
     }));
     const complete = calculated.filter((x) => x.m.complete);
+    const provisional = complete.filter(({s,m}) => s.snapshot.quote?.values.mode !== "cash" && m.reserveSource === "estimate");
+    const confirmed = complete.filter(({s,m}) => s.snapshot.quote?.values.mode === "cash" || m.reserveSource === "confirmed");
     metrics = [
+      { label: "Cash / confirmed-reserve gross", value: fmt(sum(confirmed.map(x => x.m.gross!))) },
       { label: "Sold deals", value: String(sales.length) },
+      { label: "Gross with estimated reserve", value: fmt(sum(provisional.map(x => x.m.gross!))) },
       {
-        label: "Gross · complete deals",
+        label: "Gross · all complete deals",
         value: fmt(sum(complete.map((x) => x.m.gross!))),
       },
       {
@@ -395,34 +401,19 @@ function AccountingReports({
     const trades = (ws.trades ?? []).filter(
       (t) => t.status === "wholesaled" && withinDates(t.wholesale_on, from, to),
     );
-    rows = trades.map((t) => ({
-      id: t.id,
-      cells: [
-        t.wholesale_on,
-        t.stock_number,
-        vehicleName(t),
-        fmt(t.cost),
-        fmt(t.recon),
-        fmt(t.wholesale_price),
-        fmt((t.wholesale_price ?? 0) - t.cost - t.recon),
-      ],
-    }));
+    const reversed = new Set(ws.stock_entries?.filter(e=>e.kind==="wholesale_reversal").map(e=>e.source_id));
+    const units = [
+      ...trades.map(t=>({id:t.id,date:t.wholesale_on,stock:t.stock_number,vehicle:vehicleName(t),cost:t.cost,recon:t.recon,price:t.wholesale_price??0})),
+      ...(ws.stock_entries??[]).filter(e=>e.kind==="wholesale" && !reversed.has(e.id) && withinDates(String(e.details.sold_on),from,to))
+        .map(e=>({id:e.id,date:String(e.details.sold_on),stock:String(e.details.stock_number),vehicle:String(e.details.vehicle),cost:Number(e.details.cost),recon:Number(e.details.recon),price:e.amount})),
+    ].sort((a,b)=>(b.date??"").localeCompare(a.date??""));
+    rows = units.map(t=>({id:t.id,cells:[t.date,t.stock,t.vehicle,fmt(t.cost),fmt(t.recon),fmt(t.price),fmt(t.price-t.cost-t.recon)]}));
+    const proceeds=sum(units.map(t=>t.price)), invested=sum(units.map(t=>t.cost+t.recon));
     metrics = [
-      { label: "Wholesale units", value: String(trades.length) },
-      {
-        label: "Total proceeds",
-        value: fmt(sum(trades.map((t) => t.wholesale_price ?? 0))),
-      },
-      {
-        label: "Total invested",
-        value: fmt(sum(trades.map((t) => t.cost + t.recon))),
-      },
-      {
-        label: "Wholesale gross",
-        value: fmt(
-          sum(trades.map((t) => (t.wholesale_price ?? 0) - t.cost - t.recon)),
-        ),
-      },
+      {label:"Wholesale units",value:String(units.length)},
+      {label:"Total proceeds",value:fmt(proceeds)},
+      {label:"Total invested",value:fmt(invested)},
+      {label:"Wholesale gross",value:fmt(proceeds-invested)},
     ];
     note =
       "Filtered by wholesale sale date. Wholesale income is reported separately from retail deal profit.";

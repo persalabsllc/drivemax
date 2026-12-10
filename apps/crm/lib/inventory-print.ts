@@ -44,6 +44,9 @@ export const printMaterialsSchema = z
     administrationFee: numericText("administration fee", 10000),
     highlights: text("Vehicle highlights", 500),
     specifications: stickerSpecsSchema.default(emptyStickerSpecs),
+    guideLanguage: z.enum(["en", "es"]).default("en"),
+    systemsEs: text("Sistemas cubiertos", 600).default(""),
+    durationEs: text("Duración", 200).default(""),
     warranty: z.enum(["dealer", "as_is", "implied"]),
     warrantyType: z.enum(["limited", "full"]),
     labor: numericText("labor percentage", 100),
@@ -81,6 +84,11 @@ export const printMaterialsSchema = z
         "Enter a vehicle price greater than zero for the window sticker.",
       );
     if (value.buyersGuide && value.warranty === "dealer") {
+      if (
+        value.guideLanguage === "es" &&
+        (!value.systemsEs || !value.durationEs)
+      )
+        issue("systemsEs", "Enter the reviewed Spanish coverage and duration.");
       if (!value.systems)
         issue("systems", "Enter the systems covered by the dealer warranty.");
       if (!value.duration)
@@ -104,6 +112,11 @@ export function defaultPrintMaterials(
     administrationFee: "399",
     highlights: "",
     specifications: emptyStickerSpecs(),
+    guideLanguage: "en",
+    systemsEs:
+      "Motor y transmisión: solo componentes móviles internos lubricados. Solo fallas mecánicas. Sin deducible. Otros componentes excluidos; consulte la garantía escrita.",
+    durationEs:
+      "14 días o 500 millas después de la entrega, lo que ocurra primero.",
     warranty: "dealer",
     warrantyType: "limited",
     labor: "100",

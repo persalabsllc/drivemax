@@ -90,6 +90,69 @@ test("sales workflows: real SQL scheduling, deduplication, appointment changes, 
       );
       return { c, o };
     };
+    await t.test("repeat test-drive forms reuse the exact active stock; staff can separate one request", async () => {
+      const vin="1HGCM82633A004352";
+      await pg.query("insert into public.dmcrm_inventory(org_id,vin,stock_number,year,make,model,mileage,cost,price,acquired_on) values($1,$2,'LEADTEST',2003,'Honda','Accord',110000,2100,3600,current_date)",[org,vin]);
+      const submit=async()=>{
+        const id=crypto.randomUUID();
+        const payload={name:"Repeat Shopper",phone:"2025550160",email:"repeat@example.invalid",kind:"vehicle",preferred_contact:"Email",details:{originalVehicleVin:vin,originalVehicleTitle:"2003 Honda Accord",purpose:"test-drive",preferredVisit:"Tuesday after 3 PM"}};
+        await pg.query("insert into dmcrm_website_intake(id,org_id,message_id,payload,received_at) values($1,$2,$3,$4,now())",[id,org,crypto.randomUUID(),JSON.stringify(payload)]);
+        assert.ok((await one("select dmcrm_import_website_inquiry($1) ok",[id])).ok);
+        return one("select * from dmcrm_website_intake where id=$1",[id]);
+      };
+      const first=await submit(),second=await submit();
+      assert.equal(first.customer_id,second.customer_id);assert.equal(first.opportunity_id,second.opportunity_id);
+      assert.equal((await one("select count(*)::int n from dmcrm_tasks where opportunity_id=$1 and title='Confirm website test drive'",[first.opportunity_id])).n,1);
+      assert.equal((await one("select repeat_inquiry_id from dmcrm_activities where id=$1",[second.activity_id])).repeat_inquiry_id,second.id);
+      const split=()=>one("select dmcrm_review_repeat_inquiry($1,$2,$3,true) id",[org,owner,second.id]);
+      const newId=(await split()).id;assert.notEqual(newId,first.opportunity_id);assert.equal((await split()).id,newId);
+      assert.equal((await one("select opportunity_id from dmcrm_activities where id=$1",[second.activity_id])).opportunity_id,newId);
+      assert.equal((await one("select opportunity_id from dmcrm_website_intake where id=$1",[first.id])).opportunity_id,first.opportunity_id);
+      await command({type:"save_appointment",id:crypto.randomUUID(),revision:0,appointment:{customer_id:first.customer_id,opportunity_id:newId,assigned_to:staff,starts_at:"2027-03-09T20:15:00Z",duration_minutes:30,kind:"test_drive",description:"Requested Tuesday after 3 PM"}});
+      assert.ok((await one("select completed_at from dmcrm_tasks where opportunity_id=$1 and title='Confirm website test drive'",[newId])).completed_at);
+      assert.equal((await one("select completed_at from dmcrm_tasks where opportunity_id=$1 and title='Confirm website test drive'",[first.opportunity_id])).completed_at,null);
+    });
+    await t.test("staffed hours, recorded call outcome, visit follow-up and text permissions", async () => {
+      const {c,o}=await make();
+      await pg.query("update dmcrm_customers set phone='2025550149' where id=$1",[c.id]);
+      const call=async(body:string)=>command({type:"add_activity",kind:"call",customer_id:c.id,opportunity_id:o.id,body});
+      const chat=crypto.randomUUID();
+      await pg.query("insert into dmcrm_chat_threads(id,org_id,token_hash,state,visitor_name,last_visitor_at,staff_read_at,customer_id,opportunity_id) values($1,$2,repeat('a',64),'human','Example shopper',now()-interval '1 minute',now(),$3,$4)",[chat,org,c.id,o.id]);
+      const chatQueues=async()=>(await one("select dmcrm_chat_alerts_and_waiting($1,$2) result",[org,owner])).result;
+      assert.equal((await chatQueues()).alerts.some((m:{id:string})=>m.id===chat),false);
+      assert.ok((await chatQueues()).waiting.some((m:{id:string})=>m.id===chat));
+      await pg.query("insert into dmcrm_chat_messages(org_id,thread_id,sender,body) values($1,$2,'staff','Here to help.')",[org,chat]);
+      assert.equal((await chatQueues()).waiting.some((m:{id:string})=>m.id===chat),false);
+      await call("Left voicemail\nCall tomorrow");
+      const contacted=()=>one("select count(*)::int n from dmcrm_sales_events where opportunity_id=$1 and event='contacted'",[o.id]);
+      assert.equal((await contacted()).n,0);
+      await call("Connected\nCustomer is available Thursday");
+      assert.equal((await contacted()).n,1);
+      const visit=await command({type:"check_in",customer_id:c.id,opportunity_id:o.id});
+      await command({type:"check_out",id:visit,follow_up:{reason:"Asking lender",action:"Discuss approved term",due_date:"2027-02-05",assigned_to:staff}});
+      assert.equal((await one("select title from dmcrm_tasks where origin_key=$1",["visit:"+visit])).title,"Discuss approved term");
+      assert.equal((await one("select dmcrm_staffed_at($1,'2026-12-12 09:00') early, dmcrm_staffed_at($1,'2026-12-12 12:00') staffed, dmcrm_staffed_at($1,'2026-12-14 12:00') monday",[org])).staffed,true);
+      const permission=async(action:string)=> (await one("select dmcrm_sms_permission($1,$2,$3,$4,$5) result",[org,owner,c.id,action,"Customer signed at desk on test date"])).result.state;
+      assert.equal(await permission("status"),"missing");
+      const text=async()=>{const id=crypto.randomUUID();await pg.query("insert into dmcrm_messages(id,org_id,customer_id,opportunity_id,channel,recipient,body,created_by) values($1,$2,$3,$4,'sms','2025550149','Example reply',$5)",[id,org,c.id,o.id,owner]);return id;};
+      const id=await text();
+      const claim=async(mid:string,actor=owner)=>(await one("select dmcrm_claim_sms($1,$2,$3,0) result",[org,actor,mid])).result;
+      await assert.rejects(claim(id),/permission/);
+      assert.equal(await permission("allow"),"allowed");
+      await assert.rejects(claim(id,sales),/unavailable/);
+      assert.equal((await claim(id)).claimed,true);
+      assert.equal((await claim(id)).claimed,false);
+      const record=(status:string)=>pg.query("select dmcrm_record_sms_result($1,$2,'test-provider-id','+12025550149',$3,'')",[org,id,status]);
+      await record("delivered");await record("sent");
+      assert.equal((await one("select status from dmcrm_messages where id=$1",[id])).status,"delivered");
+      const inbound=(provider:string,text:string)=>pg.query("select dmcrm_receive_sms($1,$2,'+12025550149',$3,now())",[org,provider,text]);
+      await inbound("incoming-stop","STOP");await inbound("incoming-stop","STOP");
+      assert.equal((await one("select count(*)::int n from dmcrm_messages where provider_id='incoming-stop'")).n,1);
+      assert.equal(await permission("status"),"stopped");
+      await assert.rejects(claim(await text()),/stopped/);
+      await inbound("incoming-start","START");
+      assert.equal(await permission("status"),"reply");
+    });
     await t.test("marking sold schedules one thank-you for 24 hours later and queues its review invitation only when due", async () => {
       const { c, o } = await make();
       await command({ type: "close_opportunity", id: o.id, outcome: "sold" });
@@ -616,7 +679,7 @@ test("sales workflows: real SQL scheduling, deduplication, appointment changes, 
       },
     );
     await t.test(
-      "recon replaces its total once, funding requires a date, and another tenant cannot change records",
+      "prep estimates stay separate from posted costs, funding requires a date, and another tenant cannot change records",
       async () => {
         const vehicle = await one(
           "insert into dmcrm_inventory(org_id,year,make,model,stock_number,vin,cost,price,mileage,acquired_on) values($1,2020,'Ford','Fusion',$2,$3,5000,7500,100000,current_date) returning id",
@@ -640,43 +703,10 @@ test("sales workflows: real SQL scheduling, deduplication, appointment changes, 
             },
           ],
         };
-        await command({
-          type: "save_inventory_prep",
-          id: vehicle.id,
-          revision: 0,
-          prep,
-          sync_recon: true,
-        });
-        await command({
-          type: "save_inventory_prep",
-          id: vehicle.id,
-          revision: 0,
-          prep,
-          sync_recon: true,
-        });
-        assert.equal(
-          Number(
-            (
-              await one("select recon from dmcrm_inventory where id=$1", [
-                vehicle.id,
-              ])
-            ).recon,
-          ),
-          250,
-        );
-        await assert.rejects(
-          command(
-            {
-              type: "save_inventory_prep",
-              id: vehicle.id,
-              revision: 1,
-              prep,
-              sync_recon: true,
-            },
-            sales,
-          ),
-          /Manager access/,
-        );
+        await command({type:"save_inventory_prep",id:vehicle.id,revision:0,prep,sync_recon:false});
+        await assert.rejects(command({type:"save_inventory_prep",id:vehicle.id,revision:0,prep,sync_recon:true}), /Preparation items are estimates/);
+        assert.equal(Number((await one("select recon from dmcrm_inventory where id=$1",[vehicle.id])).recon),0);
+        await assert.rejects(command({type:"save_inventory_prep",id:vehicle.id,revision:1,prep,sync_recon:false},sales), /Manager access/);
         const { o } = await make();
         await assert.rejects(
           command({

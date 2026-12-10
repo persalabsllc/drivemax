@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
+import { verifyDealJacket } from "../scripts/verify-deal-jacket.mjs";
 import { verifyLenderFinance } from "../scripts/verify-lender-finance.mjs";
 import { defaultQuote } from "../lib/model";
 import { lenderAccounting, emptyLenderFinance } from "../lib/finance";
@@ -39,6 +40,7 @@ test("lender SQL: saved quote, sold ledger, fees, reserve, commissions and audit
       );
     await db.exec("begin");
     await verifyLenderFinance(db);
+    await verifyDealJacket(db);
     for (const days of [30, 45, 90])
       for (const months of [6, 36, 60, 84])
         for (const buyRate of [0, 14, 17.999]) {

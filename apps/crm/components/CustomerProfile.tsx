@@ -1,4 +1,11 @@
 "use client";
+import { RepeatInquiryReview } from "./RepeatInquiryReview";
+import { VisitCheckout } from "./VisitCheckout";
+import {
+  callNote,
+  callOutcomes,
+  type CallOutcome,
+} from "../lib/contact-outcomes";
 import { WebsiteActivity } from "./WebsiteActivity";
 import { canDesk } from "../lib/permissions";
 import { pricingForDeal } from "../lib/protection-pricing";
@@ -7,6 +14,9 @@ import { customerActivity } from "../lib/activity";
 import { CustomerWorkflows } from "./WorkflowSettings";
 import { BuyerPreferences } from "./BuyerMatches";
 import { ServiceWorkspace } from "./ServiceWorkspace";
+import { SaleReview } from "./SaleReview";
+import { titleStatuses } from "../lib/title-clerk";
+import { jacketQuote, recommendedPack } from "../lib/deal-jacket";
 import { DealDelivery } from "./DealDelivery";
 import { useState } from "react";
 import {
@@ -89,6 +99,7 @@ export function CustomerProfile({
   initialTab = "Activity",
   initialOpportunityId,
   initialNewOpportunity = false,
+  onNavigate,
 }: {
   ws: Workspace;
   customer: Customer;
@@ -103,6 +114,7 @@ export function CustomerProfile({
   initialTab?: Tab;
   initialOpportunityId?: string | null;
   initialNewOpportunity?: boolean;
+  onNavigate?: (tab: string, opportunityId: string | null) => void;
 }) {
   const [compose, setCompose] = useState<Compose | null>(null),
     [appointmentDialog, setAppointmentDialog] = useState<
@@ -145,8 +157,10 @@ export function CustomerProfile({
       "without-trade",
     ),
     [note, setNote] = useState(""),
+    [callOutcome, setCallOutcome] = useState<CallOutcome>("Connected"),
     [kind, setKind] = useState<"note" | "call" | "email" | "sms">("note"),
     [reason, setReason] = useState("");
+  const [menuRequest, setMenuRequest] = useState(0);
   const o = opportunities.find((o) => o.id === selected),
     effective = o ? opportunityCustomer(customer, o) : customer,
     closed = !!o && !opportunityOpen(o),
@@ -154,6 +168,26 @@ export function CustomerProfile({
       (v) => v.customer_id === customer.id && !v.departed_at,
     ),
     activities = customerActivity(ws, customer.id);
+  const requestedTestDrive =
+    o &&
+    ws.tasks.some(
+      (t) =>
+        t.opportunity_id === o.id &&
+        t.title === "Confirm website test drive" &&
+        !t.completed_at &&
+        !t.canceled_at,
+    );
+  const preferredVisit = requestedTestDrive
+    ? ws.activities
+        .filter(
+          (a) =>
+            a.opportunity_id === o?.id &&
+            a.kind === "system" &&
+            a.body.includes("Test drive request"),
+        )
+        .sort((a, b) => b.created_at.localeCompare(a.created_at))[0]
+        ?.body.match(/Requested visit \(awaiting confirmation\): ([^\n]+)/)?.[1]
+    : undefined;
   const manager = canManage(ws.member.role),
     me = myStaffId(ws),
     assigned = o ? o.assigned_to : customer.assigned_to;
@@ -163,8 +197,45 @@ export function CustomerProfile({
     ? o?.vehicle_details
     : (ws.inventory.find((v) => v.id === o?.inventory_id) ??
       o?.vehicle_details);
+  function goTo(next: Tab) {
+    setTab(next);
+    onNavigate?.(next, o?.id ?? null);
+  }
+  const activeTask =
+    o &&
+    visibleTasks(ws)
+      .filter((t) => t.opportunity_id === o.id && isOpenTask(t))
+      .sort((a, b) => a.due_date.localeCompare(b.due_date))[0];
+  const titleCase =
+    o &&
+    (ws.title_cases ?? []).find(
+      (c) =>
+        c.opportunity_id === o.id &&
+        c.sale_id ===
+          ws.sales?.find(
+            (s) => s.opportunity_id === o.id && s.status === "sold",
+          )?.id,
+    );
+  const hasDesk = canDesk(ws.member.role);
+  const groupTabs: { name: string; tabs: Tab[] }[] = [
+    { name: "Customer", tabs: ["Activity", "Details", "Wish list"] },
+    {
+      name: "Deal",
+      tabs: [
+        ...(o && hasDesk ? ["Desking" as Tab] : []),
+        "Insurance",
+        ...(o ? ["Delivery" as Tab] : []),
+        ...(manager ? ["Service" as Tab] : []),
+      ],
+    },
+    { name: "Conversations", tabs: ["Texts", "Emails", "Facebook", "Website"] },
+    { name: "Follow-up", tabs: ["Follow-up"] },
+  ];
+  const activeGroup =
+    groupTabs.find((g) => g.tabs.includes(tab)) ?? groupTabs[0];
   function choose(id: string | null) {
     setSelected(id);
+    onNavigate?.(!id && tab === "Desking" ? "Activity" : tab, id);
     setNote("");
     if (!id && tab === "Desking") setTab("Activity");
   }
@@ -226,6 +297,15 @@ export function CustomerProfile({
               )}
             </div>
           </div>
+          {requestedTestDrive && (
+            <button
+              className="btn primary small"
+              onClick={() => setAppointmentDialog("new")}
+            >
+              Confirm requested test drive
+              {preferredVisit ? " · " + preferredVisit : ""}
+            </button>
+          )}
           <CustomerAppointments
             ws={ws}
             customer={customer}
@@ -313,7 +393,7 @@ export function CustomerProfile({
           <div className="profile-deal-overview">
             <div className="opportunity-summary">
               <div>
-                <span className="eyebrow">SELECTED OPPORTUNITY</span>
+                <span className="eyebrow">DEAL JACKET</span>
                 <h3>{o.title}</h3>
                 <p>
                   <Badge value={o.status} />
@@ -323,6 +403,59 @@ export function CustomerProfile({
                       ? o.lost_reason || "Closed without a sale"
                       : o.source}
                 </p>
+              </div>
+              <div className="jacket-context">
+                <strong>
+                  {interestVehicle?.stock_number
+                    ? "Stock " + interestVehicle.stock_number
+                    : "Stock not linked"}
+                </strong>
+                <small>{interestVehicle?.vin || "VIN needed"}</small>
+                <small>
+                  Next ·{" "}
+                  {activeTask
+                    ? activeTask.title + " · " + activeTask.due_date
+                    : o.status === "sold"
+                      ? titleCase
+                        ? titleStatuses[titleCase.status]
+                        : "Review delivery file"
+                      : "Set next action"}
+                </small>
+                <div className="ops-actions">
+                  {hasDesk && (
+                    <button
+                      className="btn small"
+                      onClick={() => goTo("Desking")}
+                    >
+                      Desk
+                    </button>
+                  )}
+                  {hasDesk && (
+                    <button
+                      className="btn small"
+                      onClick={() => {
+                        goTo("Desking");
+                        setMenuRequest((n) => n + 1);
+                      }}
+                    >
+                      F&amp;I menu
+                    </button>
+                  )}
+                  <button
+                    className="btn small"
+                    onClick={() => goTo("Delivery")}
+                  >
+                    Delivery / funding
+                  </button>
+                  {titleCase && (
+                    <a
+                      className="btn small"
+                      href={"?view=title-clerk&case=" + titleCase.id}
+                    >
+                      Title file
+                    </a>
+                  )}
+                </div>
               </div>
               <label className="opportunity-assignee">
                 Assigned salesperson
@@ -393,21 +526,23 @@ export function CustomerProfile({
             </div>
           </div>
         )}
+        {o &&
+          !closed &&
+          ws.activities
+            .filter((a) => a.opportunity_id === o.id && a.repeat_inquiry_id)
+            .map((a) => (
+              <RepeatInquiryReview
+                key={a.id}
+                activity={a}
+                onReviewed={async (id) => {
+                  await onRefresh?.();
+                  setSelected(id);
+                }}
+              />
+            ))}
         <div className="profile-actions">
           {visit ? (
-            <button
-              className="btn small end-visit"
-              disabled={busy}
-              onClick={() =>
-                run(
-                  { type: "check_out", id: visit.id },
-                  "Visit ended. Customer marked left.",
-                )
-              }
-            >
-              <LogOut size={15} />
-              End visit
-            </button>
+            <VisitCheckout ws={ws} visit={visit} busy={busy} run={run} />
           ) : (
             <button
               className="btn small"
@@ -459,7 +594,10 @@ export function CustomerProfile({
             <>
               <button
                 className="btn small"
-                onClick={() => setModal("pack-choice")}
+                onClick={() => {
+                  setPackVariant(recommendedPack(o, jacketQuote(o, ws.quotes)));
+                  setModal("pack-choice");
+                }}
               >
                 <Printer size={14} />
                 Print sold pack
@@ -588,39 +726,33 @@ export function CustomerProfile({
               ))}
           </div>
         )}
-        <div className="profile-tabs">
-          {(
-            [
-              "Activity",
-              "Details",
-              "Desking",
-              "Insurance",
-              "Texts",
-              "Emails",
-              "Facebook",
-              "Website",
-              "Follow-up",
-              "Wish list",
-              "Delivery",
-              "Service",
-            ] as Tab[]
-          )
-            .filter(
-              (t) =>
-                (!!o || (t !== "Desking" && t !== "Delivery")) &&
-                (t !== "Desking" || canDesk(ws.member.role)) &&
-                (t !== "Service" || canManage(ws.member.role)),
-            )
-            .map((t) => (
+        <div className="profile-tabs" aria-label="Customer workspace sections">
+          {groupTabs.map((group) => (
+            <button
+              key={group.name}
+              className={group === activeGroup ? "active" : ""}
+              onClick={() => goTo(group.tabs[0])}
+            >
+              {group.name}
+            </button>
+          ))}
+        </div>
+        {activeGroup.tabs.length > 1 && (
+          <div
+            className="profile-tabs jacket-subtabs"
+            aria-label={activeGroup.name + " views"}
+          >
+            {activeGroup.tabs.map((t) => (
               <button
                 key={t}
                 className={t === tab ? "active" : ""}
-                onClick={() => setTab(t)}
+                onClick={() => goTo(t)}
               >
                 {t}
               </button>
             ))}
-        </div>
+          </div>
+        )}
         {error && (
           <p className="form-error profile-error" role="alert">
             {error}
@@ -669,6 +801,7 @@ export function CustomerProfile({
         )}
         {tab === "Facebook" && (
           <FacebookThread
+            run={run}
             ws={ws}
             customerId={customer.id}
             busy={busy}
@@ -701,7 +834,8 @@ export function CustomerProfile({
                         customer_id: customer.id,
                         opportunity_id: o?.id ?? null,
                         kind,
-                        body: note,
+                        body:
+                          kind === "call" ? callNote(callOutcome, note) : note,
                       },
                       kind === "note" ? "Note added" : "Communication logged",
                     )
@@ -727,10 +861,25 @@ export function CustomerProfile({
                   <option value="sms">Text message log</option>
                 </select>
               </div>
+              {kind === "call" && (
+                <label>
+                  Call outcome
+                  <select
+                    value={callOutcome}
+                    onChange={(e) =>
+                      setCallOutcome(e.target.value as CallOutcome)
+                    }
+                  >
+                    {callOutcomes.map((x) => (
+                      <option key={x}>{x}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
               {(kind === "email" || kind === "sms") && (
                 <p className="fine-print">
-                  Record an incoming or outgoing message here. Email and SMS
-                  sending are not connected.
+                  Log a message sent outside the CRM. Open the customer’s
+                  message thread to compose a new one.
                 </p>
               )}
               <textarea
@@ -923,7 +1072,16 @@ export function CustomerProfile({
         {tab === "Desking" && o && canDesk(ws.member.role) && (
           <Desking
             dealership={ws.org.name}
-            key={o.id + o.updated_at}
+            key={[
+              o.id,
+              o.updated_at,
+              o.agreed_quote_id,
+              ws.quotes
+                .filter((q) => q.opportunity_id === o.id)
+                .map((q) => q.id)
+                .sort()
+                .join(","),
+            ].join(":")}
             customer={effective}
             opportunity={o}
             inventory={ws.inventory}
@@ -939,6 +1097,22 @@ export function CustomerProfile({
                 : undefined
             }
             busy={busy}
+            openMenuRequest={menuRequest}
+            onMenuHandled={() => setMenuRequest(0)}
+            persistDraft={!demo}
+            draftScope={ws.org.id + "/" + ws.member.id}
+            onAccept={(q) =>
+              run(
+                {
+                  type: "accept_deal_quote",
+                  id: o.id,
+                  quote_id: q.id,
+                  expected_agreed_quote_id: o.agreed_quote_id ?? null,
+                },
+                "Agreed proposal recorded",
+              )
+            }
+            onReview={() => setModal("sold")}
             onSave={(p) => run(p, "Desking version saved")}
             onPrint={(q) => onPrintQuote(effective, q)}
             onShare={(q, channel) =>
@@ -981,6 +1155,16 @@ export function CustomerProfile({
           ws={ws}
           customer={customer}
           opportunityId={o?.id ?? null}
+          requestedVisit={
+            requestedTestDrive
+              ? [
+                  o?.vehicle_interest,
+                  preferredVisit && "Customer requested: " + preferredVisit,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")
+              : undefined
+          }
           existing={appointmentDialog === "new" ? undefined : appointmentDialog}
           busy={busy}
           error={error}
@@ -1278,70 +1462,68 @@ export function CustomerProfile({
           />
         </Modal>
       )}
-      {(modal === "sold" || modal === "lost") && o && (
+      {modal === "sold" && o && (
+        <SaleReview
+          demo={demo}
+          ws={ws}
+          opportunity={o}
+          busy={busy}
+          error={error}
+          run={run}
+          onClose={() => setModal(null)}
+        />
+      )}
+      {modal === "lost" && o && (
         <Modal
-          title={
-            modal === "sold"
-              ? "Close this opportunity as sold"
-              : "Close this opportunity as lost"
-          }
+          title="Close this opportunity as lost"
           subtitle={o.title}
           onClose={() => setModal(null)}
         >
           <form
             className="modal-form"
-            onSubmit={async (e) => {
-              e.preventDefault();
+            onSubmit={async (event) => {
+              event.preventDefault();
               if (
                 (
                   await run(
                     {
                       type: "close_opportunity",
                       id: o.id,
-                      outcome: modal === "sold" ? "sold" : "lost",
+                      outcome: "lost",
                       reason,
                     },
-                    modal === "sold"
-                      ? "Opportunity sold. Follow-up is planned."
-                      : "Opportunity closed as lost.",
+                    "Opportunity closed as lost.",
                   )
                 ).ok
               ) {
-                setModal(null);
                 setReason("");
+                setModal(null);
               }
             }}
           >
-            <p>
-              This preserves this opportunity’s vehicle, trade, buyer
-              information, insurance, and latest matching saved proposal.
-            </p>
-            <p className="fine-print">
-              {modal === "sold"
-                ? "The linked stock vehicle will be marked sold. Sale follow-ups and a purchase anniversary will be created. End the showroom visit when the customer leaves."
-                : "Other opportunities for this customer stay open. You can start another opportunity at any time."}
-            </p>
-            {modal === "lost" && (
-              <label>
-                Reason / notes
-                <textarea
-                  value={reason}
-                  onChange={(e) => setReason(e.target.value)}
-                  maxLength={2000}
-                />
-              </label>
-            )}
+            <label>
+              Reason / notes
+              <textarea
+                value={reason}
+                onChange={(event) => setReason(event.target.value)}
+                maxLength={2000}
+              />
+            </label>
             {error && <p className="form-error">{error}</p>}
             <button className="btn primary" disabled={busy}>
-              {modal === "sold" ? "Confirm sale" : "Confirm lost opportunity"}
+              Confirm lost opportunity
             </button>
           </form>
         </Modal>
       )}
       {modal === "pack-choice" && o && (
         <Modal
-          title="Choose a sold pack"
-          subtitle="Both options include the forms for the vehicle being sold."
+          title="Review sold pack"
+          subtitle={
+            packVariant === "with-trade"
+              ? "The recorded trade calls for the 16-form packet."
+              : "This deal has no recorded trade. The standard packet has 12 forms."
+          }
           onClose={() => setModal(null)}
         >
           <div className="sold-pack-choices">
@@ -1351,7 +1533,10 @@ export function CustomerProfile({
                 setModal("pack");
               }}
             >
-              <strong>Sold without trade</strong>
+              <strong>
+                Sold without trade
+                {packVariant === "without-trade" ? " · Recommended" : ""}
+              </strong>
               <span>12 forms · No trade payoff sheet.</span>
             </button>
             <button
@@ -1360,7 +1545,10 @@ export function CustomerProfile({
                 setModal("pack");
               }}
             >
-              <strong>Sold with trade</strong>
+              <strong>
+                Sold with trade
+                {packVariant === "with-trade" ? " · Recommended" : ""}
+              </strong>
               <span>
                 16 forms · Includes payoff and a separate MVR-180, MVR-181, and
                 MVR-63 for the trade-in.

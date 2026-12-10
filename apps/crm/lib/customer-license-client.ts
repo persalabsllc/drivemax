@@ -12,10 +12,14 @@ export async function customerLicense(
   customerId: string,
   demo: boolean,
   signal?: AbortSignal,
+  asOf?: string | null,
 ): Promise<SavedLicense | null> {
-  if (demo) return demoLicenses.get(customerId) ?? null;
+  if (demo) {
+    const record = demoLicenses.get(customerId);
+    return record && (!asOf || record.created_at <= asOf) ? record : null;
+  }
   const response = await fetch(
-    `/api/customer-licenses?customer_id=${encodeURIComponent(customerId)}`,
+    `/api/customer-licenses?customer_id=${encodeURIComponent(customerId)}${asOf ? "&as_of=" + encodeURIComponent(asOf) : ""}`,
     { cache: "no-store", signal },
   );
   const data = await response.json();

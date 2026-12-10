@@ -58,6 +58,7 @@ export async function verifyTitleClerk(client) {
       revision: c.revision,
       values: {
         status: "pending",
+        clerk_staff_id: owner.id,
         checklist: { title_received: "done" },
         pending_reason: "Verification waiting item",
         notes: "Verification only",
@@ -75,6 +76,22 @@ export async function verifyTitleClerk(client) {
         )
       ).revision === 1,
     );
+    if (
+      (
+        await one(
+          "select to_regprocedure('public.dmcrm_tag_stock_action(uuid,uuid,text,text[],date,text)') is not null as enabled",
+        )
+      ).enabled
+    )
+      await one(
+        "select public.dmcrm_tag_stock_action($1,$2,'receive',$3::text[],$4,'Rollback verification')",
+        [
+          org,
+          owner.user_id,
+          [`QA-${tag.slice(0, 8).toUpperCase()}`],
+          dates.today,
+        ],
+      );
     await cmd({
       type: "save_temp_tag",
       id: tag,

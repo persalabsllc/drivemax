@@ -1,7 +1,9 @@
+import { dealJacketErrors } from "../../../lib/deal-jacket";
 import { canRunCommand } from "../../../lib/permissions";
 import { claimErrors } from "../../../lib/protection-claims";
 import { pricingErrors } from "../../../lib/protection-pricing";
 import { protectionErrors } from "../../../lib/protection";
+import { stockErrors } from "../../../lib/stock-workflow";
 import { managementErrors } from "../../../lib/service";
 import { dispatchReports } from "../../../lib/report-worker";
 import { businessErrors } from "../../../lib/business";
@@ -13,6 +15,8 @@ import { dispatchEmail } from "../../../lib/messaging";
 import { session, workspace, db } from "../../../lib/server";
 import { commandSchema } from "../../../lib/model";
 import { protectionDraft } from "../../../lib/protection";
+import { refreshGroups, refreshAfterCommand, type RefreshGroup } from "../../../lib/workspace-refresh";
+import { readWorkspaceRecords } from "../../../lib/workspace-records";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 const json = (value: unknown, status = 200) =>
@@ -20,10 +24,16 @@ const json = (value: unknown, status = 200) =>
     status,
     headers: { "Cache-Control": "private, no-store" },
   });
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
     const s = await session();
     if (!s) return json({ error: "Sign in to access your dealership." }, 401);
+    const scope = req.nextUrl.searchParams.get("scope");
+    if (scope) {
+      if (!Object.hasOwn(refreshGroups,scope)) return json({error:"Unknown workspace section."},400);
+      const records = await readWorkspaceRecords(db(),s,refreshGroups[scope as RefreshGroup]);
+      return json({records, identity:[s.org_id,s.user_id,s.staff_id,s.role].join("/")});
+    }
     return json(await workspace(s));
   } catch {
     return json(
@@ -57,6 +67,11 @@ export async function POST(req: NextRequest) {
         },
         400,
       );
+    const command = parsed.data;
+    if (command.type === "mark_sold" || (command.type === "close_opportunity" && command.outcome === "sold" &&
+      !command.accepted_quote_id && !command.paper_exception)) {
+      return json({ error: "Open the deal jacket and review the agreed proposal or document the signed paper deal before closing." }, 400);
+    }
     if (!canRunCommand(s.role, parsed.data))
       return json(
         { error: "Your role does not have access to this action." },
@@ -96,7 +111,11 @@ export async function POST(req: NextRequest) {
         );
       }
     }
-    const { data: id, error } = await db().rpc("dmcrm_command", {
+    const requestId = req.headers.get("idempotency-key");
+    if (requestId && !/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(requestId))
+      return json({ error: "Invalid save request." }, 400);
+    const { data: id, error } = await db().rpc(requestId ? "dmcrm_command_once" : "dmcrm_command", {
+      ...(requestId ? {p_request: requestId} : {}),
       p_org: s.org_id,
       p_actor: s.user_id,
       p_command: parsed.data,
@@ -116,9 +135,11 @@ export async function POST(req: NextRequest) {
                     ? "That vehicle is no longer in stock. Refresh and select another vehicle."
                     : [
                           ...businessErrors,
+                          ...dealJacketErrors,
                           ...protectionErrors,
                           ...claimErrors,
                           ...pricingErrors,
+                          ...stockErrors,
                           ...managementErrors,
                           duplicateError,
                           "Appraisal changed in another session. Reload before saving.",
@@ -212,7 +233,10 @@ export async function POST(req: NextRequest) {
           : Promise.resolve(true),
       ]);
     });
-    return json({ id, workspace: await workspace(s) });
+    if (requestId) return json({id, committed:true, refresh:refreshAfterCommand(parsed.data.type)});
+    // Preserve the response expected by older browser tabs.
+    try { return json({id, workspace:await workspace(s)}); }
+    catch { return json({id, committed:true,error:"Saved. Refresh the page to see the updated record."}, 503); }
   } catch {
     return json(
       { error: "Could not save your change. Please try again." },

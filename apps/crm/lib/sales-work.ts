@@ -1,4 +1,7 @@
-import { z } from "zod";
+import { connectedCall, textCommand } from "./contact-outcomes";
+import { jacketQuote } from "./deal-jacket";
+import { fundingStages, type BuyerPreference, type InventoryPrep } from "./sales-work-schema";
+export * from "./sales-work-schema";
 import {
   canManage,
   dayKey,
@@ -9,197 +12,6 @@ import {
   type Opportunity,
 } from "./model";
 import { vehicleName, type InventoryVehicle } from "./vehicles";
-export const salesStages = {
-  new: "New lead",
-  contacted: "Contacted",
-  appointment: "Appointment set",
-  shown: "Shown / test driven",
-  numbers: "Working numbers",
-  delivery: "Awaiting delivery",
-} as const;
-export const prepStages = {
-  intake: "Intake",
-  inspection: "Inspection",
-  repair: "Repairs",
-  detail: "Detail / photos",
-  ready: "Ready to sell",
-  published: "Published",
-} as const;
-export const fundingStages = {
-  cash: "Cash deal",
-  not_started: "Not submitted",
-  submitted: "Submitted",
-  approved: "Approved",
-  stipulations: "Stipulations needed",
-  contracted: "Contracted",
-  funded: "Funded",
-} as const;
-export const progressSchema = z.object({
-  stage: z.enum(
-    Object.keys(salesStages) as [
-      keyof typeof salesStages,
-      ...(keyof typeof salesStages)[],
-    ],
-  ),
-  funding: z.enum(
-    Object.keys(fundingStages) as [
-      keyof typeof fundingStages,
-      ...(keyof typeof fundingStages)[],
-    ],
-  ),
-  lender: z.string().trim().max(150),
-  stipulations: z.string().trim().max(3000),
-  funded_on: z.union([z.iso.date(), z.literal("")]),
-  credit_url: z.union([
-    z.literal(""),
-    z
-      .url()
-      .refine(
-        (v) => v.startsWith("https://"),
-        "Use an HTTPS credit application link.",
-      ),
-  ]),
-  delivery: z.record(z.string().max(100), z.boolean()),
-  notes: z.string().trim().max(3000),
-});
-export type DealProgress = z.infer<typeof progressSchema> & {
-  id: string;
-  org_id: string;
-  revision: number;
-  updated_at: string;
-};
-export const emptyProgress: z.infer<typeof progressSchema> = {
-  stage: "new",
-  funding: "not_started",
-  lender: "",
-  stipulations: "",
-  funded_on: "",
-  credit_url: "",
-  delivery: {},
-  notes: "",
-};
-export const preferencesSchema = z.object({
-  active: z.boolean(),
-  max_price: z.number().min(0).max(1000000).nullable(),
-  max_miles: z.number().int().min(0).max(3000000).nullable(),
-  min_year: z.number().int().min(1900).max(2100).nullable(),
-  make: z.string().trim().max(100),
-  model: z.string().trim().max(100),
-  body: z.string().trim().max(100),
-  transmission: z.string().trim().max(100),
-  features: z.string().trim().max(2000),
-  notes: z.string().trim().max(2000),
-});
-export type BuyerPreference = z.infer<typeof preferencesSchema> & {
-  id: string;
-  org_id: string;
-  revision: number;
-};
-export const emptyPreferences: z.infer<typeof preferencesSchema> = {
-  active: true,
-  max_price: null,
-  max_miles: null,
-  min_year: null,
-  make: "",
-  model: "",
-  body: "",
-  transmission: "",
-  features: "",
-  notes: "",
-};
-export const prepSchema = z.object({
-  stage: z.enum(
-    Object.keys(prepStages) as [
-      keyof typeof prepStages,
-      ...(keyof typeof prepStages)[],
-    ],
-  ),
-  assigned_to: z.uuid().nullable(),
-  due_on: z.union([z.iso.date(), z.literal("")]),
-  title_received: z.boolean(),
-  blocker: z.string().trim().max(2000),
-  body: z.string().trim().max(100),
-  transmission: z.string().trim().max(100),
-  features: z.string().trim().max(2000),
-  items: z
-    .array(
-      z.object({
-        id: z.uuid(),
-        description: z.string().trim().min(1).max(200),
-        vendor: z.string().trim().max(150),
-        amount: z.number().min(0).max(1000000),
-        due_on: z.union([z.iso.date(), z.literal("")]),
-        done: z.boolean(),
-      }),
-    )
-    .max(50),
-});
-export type InventoryPrep = z.infer<typeof prepSchema> & {
-  id: string;
-  org_id: string;
-  revision: number;
-  updated_at: string;
-};
-export const emptyPrep: z.infer<typeof prepSchema> = {
-  stage: "intake",
-  assigned_to: null,
-  due_on: "",
-  title_received: false,
-  blocker: "",
-  body: "",
-  transmission: "",
-  features: "",
-  items: [],
-};
-export type SalesEvent = {
-  id: string;
-  org_id: string;
-  opportunity_id: string;
-  customer_id: string;
-  event: string;
-  created_at: string;
-};
-export type DealFile = {
-  id: string;
-  org_id: string;
-  customer_id: string | null;
-  opportunity_id: string | null;
-  inventory_id?: string | null;
-  customer_name?: string;
-  stock_number?: string;
-  vin?: string;
-  vehicle_label?: string;
-  document_date?: string;
-  notes?: string;
-  retain_until?: string;
-  sha256?: string | null;
-  name: string;
-  kind: string;
-  size: number;
-  created_at: string;
-  created_by: string;
-};
-export const salesWorkCommands = [
-  z.object({
-    type: z.literal("save_deal_progress"),
-    id: z.uuid(),
-    revision: z.number().int().min(0),
-    progress: progressSchema,
-  }),
-  z.object({
-    type: z.literal("save_buyer_preferences"),
-    id: z.uuid(),
-    revision: z.number().int().min(0),
-    preferences: preferencesSchema,
-  }),
-  z.object({
-    type: z.literal("save_inventory_prep"),
-    id: z.uuid(),
-    revision: z.number().int().min(0),
-    prep: prepSchema,
-    sync_recon: z.boolean(),
-  }),
-] as const;
 export type WorkItem = {
   key: string;
   kind:
@@ -255,10 +67,12 @@ export function workToday(
       .filter((m) => ["received", "sent", "delivered"].includes(m.status))
       .sort((a, b) =>
         (b.direction === "outbound"
-          ? b.updated_at
+          ? (b.sent_at ?? b.updated_at)
           : b.created_at
         ).localeCompare(
-          a.direction === "outbound" ? a.updated_at : a.created_at,
+          a.direction === "outbound"
+            ? (a.sent_at ?? a.updated_at)
+            : a.created_at,
         ),
       );
     const inbound = messages.find((m) => m.direction === "inbound");
@@ -270,7 +84,11 @@ export function workToday(
     const calls = ws.activities
       .filter((a) => a.opportunity_id === o.id && a.kind === "call")
       .sort((a, b) => b.created_at.localeCompare(a.created_at));
-    const lastContact = [human?.updated_at, calls[0]?.created_at]
+    const answeredCall = calls.find((a) => connectedCall(a.body));
+    const lastContact = [
+      human?.sent_at ?? human?.updated_at,
+      answeredCall?.created_at,
+    ]
       .filter(Boolean)
       .sort()
       .at(-1);
@@ -287,7 +105,21 @@ export function workToday(
         opportunity_id: o.id,
         assigned_to: o.assigned_to ?? null,
       });
-    if (inbound && (!lastContact || inbound.created_at > lastContact))
+    const replyAt = [
+      answeredCall?.created_at,
+      ...messages
+        .filter(
+          (m) =>
+            m.channel === inbound?.channel &&
+            m.direction === "outbound" &&
+            m.created_by !== "00000000-0000-4000-8000-000000000000",
+        )
+        .map((m) => m.sent_at ?? m.updated_at),
+    ]
+      .filter(Boolean)
+      .sort()
+      .at(-1);
+    if (inbound && !textCommand(inbound) && (!replyAt || inbound.created_at > replyAt))
       add({
         kind: "reply",
         title: "Customer is waiting for a reply",
@@ -299,13 +131,14 @@ export function workToday(
     if (!opportunityOpen(o)) continue;
     if (
       !lastContact &&
+      !inbound &&
       !ws.sales_events?.some(
         (e) => e.opportunity_id === o.id && e.event === "contacted",
       )
     )
       add({
         kind: "lead",
-        title: "No personal contact recorded",
+        title: calls.length ? "Contact attempted · customer not reached" : "No personal contact recorded",
         detail: o.vehicle_interest || o.source,
         priority: 2,
         at: o.created_at,
@@ -373,30 +206,57 @@ export function workToday(
         assigned_to: t.assigned_to ?? null,
         task_id: t.id,
         title: t.title,
-        detail: t.due_date < today ? "Past due" : "Due today",
+        detail: t.due_at
+          ? "Due " +
+            new Date(t.due_at).toLocaleString("en-US", {
+              timeZone: "America/New_York",
+              month: "short",
+              day: "numeric",
+              hour: "numeric",
+              minute: "2-digit",
+            })
+          : t.due_date < today
+            ? "Past due"
+            : "Due today",
         priority: t.due_date < today ? 1 : 3,
-        at: t.due_date + "T12:00:00Z",
+        at: t.due_at ?? t.due_date + "T12:00:00Z",
       });
-  for (const p of ws.deal_progress ?? []) {
-    const o = ws.opportunities.find((o) => o.id === p.id);
-    if (
-      o?.status === "sold" &&
-      allowed(o.assigned_to) &&
+  for (const o of ws.opportunities) {
+    if (o.status !== "sold") continue;
+    const p = ws.deal_progress?.find((progress) => progress.id === o.id);
+    const owner = p?.funding_owner_id ?? o.assigned_to ?? null;
+    if (!allowed(owner)) continue;
+    const quote = o.sale_snapshot?.quote;
+    const missing =
+      quote &&
+      quote.values.mode !== "cash" &&
+      (!p || p.funding === "not_started");
+    const waiting =
+      p &&
       ["submitted", "approved", "stipulations", "contracted"].includes(
         p.funding,
-      )
-    )
-      out.push({
-        key: `funding:${o.id}`,
-        kind: "funding",
-        customer_id: o.customer_id,
-        opportunity_id: o.id,
-        assigned_to: o.assigned_to ?? null,
-        title: "Funding needs attention",
-        detail: p.stipulations || fundingStages[p.funding],
-        priority: 4,
-        at: p.updated_at,
-      });
+      );
+    if (!missing && !waiting) continue;
+    const outstanding = p?.funding_items
+      ?.filter((item) => !item.done)
+      .sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999"));
+    const next = outstanding?.[0];
+    out.push({
+      key: "funding:" + o.id,
+      kind: "funding",
+      customer_id: o.customer_id,
+      opportunity_id: o.id,
+      assigned_to: owner,
+      title: missing ? "Set up lender funding" : "Funding needs attention",
+      detail: next
+        ? next.name + (next.due ? " · due " + next.due : "")
+        : p?.stipulations ||
+          (missing
+            ? "Confirm expected proceeds and funding owner"
+            : fundingStages[p!.funding]),
+      priority: next?.due && next.due < today ? 1 : 4,
+      at: p?.updated_at ?? o.closed_at ?? o.created_at,
+    });
   }
   // General messages without an opportunity still need a response.
   for (const c of ws.customers.filter(
@@ -416,7 +276,7 @@ export function workToday(
         m.direction === "inbound" ||
         m.created_by !== "00000000-0000-4000-8000-000000000000",
     );
-    if (last?.direction === "inbound")
+    if (last?.direction === "inbound" && !textCommand(last))
       out.push({
         key: `reply:${c.id}`,
         kind: "reply",
@@ -466,9 +326,7 @@ export function matchInventory(
 export function deliveryChecks(ws: Workspace, o: Opportunity) {
   const c = ws.customers.find((c) => c.id === o.customer_id);
   const effective = o.sale_snapshot?.customer ?? c;
-  const quote = ws.quotes
-    .filter((q) => q.opportunity_id === o.id)
-    .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+  const quote = jacketQuote(o, ws.quotes);
   const vehicle =
     o.vehicle_details ?? ws.inventory.find((v) => v.id === o.inventory_id);
   return [
@@ -489,7 +347,11 @@ export function deliveryChecks(ws: Workspace, o: Opportunity) {
       label: "VIN and current odometer",
       ready: !!(vehicle?.vin && vehicle.mileage != null),
     },
-    { key: "quote", label: "Saved deal figures and products", ready: !!quote },
+    {
+      key: "quote",
+      label: "Saved deal figures and products",
+      ready: !!quote || (ws.member.role === "sales" && !!o.agreed_quote_id),
+    },
     {
       key: "insurance",
       label: "Insurance information",

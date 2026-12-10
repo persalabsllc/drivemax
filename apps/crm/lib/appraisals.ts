@@ -257,7 +257,7 @@ export function appraisalEntries(ws: Workspace): AppraisalEntry[] {
           ? ws.customers.find((c) => c.id === o.customer_id)?.name || "Customer"
           : "Standalone valuation",
         vehicle: vehicleName(a.data.vehicle),
-        history: !!a.opportunity_id,
+        history: !!a.opportunity_id || !!ws.stock_entries?.some(e=>e.kind==="acquisition" && e.source_id===a.id),
         source: a.source,
       });
     }

@@ -59,7 +59,7 @@ export function EmailSettingsPanel({
       <p className="email-connection-copy">
         From {ws.email_connection?.sender || "sales@drivemaxusedcars.com"}.
         Replies to CRM emails return to the customer profile and Needs
-        attention. SMS is not connected.
+        attention. Customer texting settings are under Lead sources &amp; texting.
       </p>
       {ws.email_connection?.reason && (
         <p className="ops-help">{ws.email_connection.reason}</p>

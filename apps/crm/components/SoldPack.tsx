@@ -31,6 +31,20 @@ import {
   type PaperValues,
   type FormField,
 } from "../lib/documents";
+import {
+  defaultGuideTerms,
+  getGuide,
+  saveGuide,
+  guideTermsSchema,
+  guideDraftFromTerms,
+  standardWrittenWarranty,
+  type GuideTerms,
+} from "../lib/buyers-guide";
+import { printVehicleSchema } from "../lib/inventory-print";
+import { jacketFiles } from "../lib/jacket-files";
+import { jacketQuote } from "../lib/deal-jacket";
+import { canDesk } from "../lib/permissions";
+import InventoryPrintMaterials from "./InventoryPrintMaterials";
 import { uploadDocument } from "../lib/document-upload";
 import { dayKey } from "../lib/model";
 import { buildSoldPack, buildMvr2 } from "../lib/pdf-output";
@@ -243,6 +257,92 @@ export function SoldPack({
     ),
     [insuranceError, setInsuranceError] = useState(""),
     [insuranceRetry, setInsuranceRetry] = useState(0);
+  const fullPack = mode === "pack" && !formIds;
+  const agreed =
+    o.agreed_quote_id &&
+    jacketQuote(o, workspace.quotes)?.id === o.agreed_quote_id;
+  const needsAgreement = fullPack && opportunityOpen(o) && !agreed;
+  const closed = !opportunityOpen(o);
+  const [guide, setGuide] = useState<GuideTerms | null>(null),
+    [guideBusy, setGuideBusy] = useState(fullPack),
+    [guideError, setGuideError] = useState(""),
+    [guideVersion, reloadGuide] = useState(0),
+    [editGuide, setEditGuide] = useState(false),
+    [writtenWarranty, setWrittenWarranty] = useState(""),
+    [correction, setCorrection] = useState(false),
+    [correctionReason, setCorrectionReason] = useState("");
+  const signedJacket = workspace.title_cases?.find(
+    (c) =>
+      c.opportunity_id === o.id &&
+      workspace.sales?.some((s) => s.id === c.sale_id && s.status === "sold"),
+  )?.signed_jacket_file_id;
+  const dealFiles = jacketFiles(
+    workspace,
+    o.id,
+    workspace.sales?.find(
+      (s) => s.opportunity_id === o.id && s.status === "sold",
+    )?.id,
+  );
+  const archive = dealFiles
+    .filter(
+      (f) => f.opportunity_id === o.id && ["signed", "packet"].includes(f.kind),
+    )
+    .sort(
+      (a, b) =>
+        Number(b.id === signedJacket) - Number(a.id === signedJacket) ||
+        Number(b.kind === "signed") - Number(a.kind === "signed") ||
+        b.created_at.localeCompare(a.created_at),
+    );
+  const [historicalReview, setHistoricalReview] = useState(false);
+  const originalOnly =
+    fullPack &&
+    closed &&
+    !correction &&
+    (archive.length > 0 || (!guide && !guideBusy));
+  const stock = workspace.inventory.find((v) => v.id === o.inventory_id);
+  const closingTime = closed
+    ? (o.closed_at ??
+      workspace.sales?.find(
+        (s) => s.opportunity_id === o.id && s.status === "sold",
+      )?.created_at ??
+      null)
+    : null;
+  useEffect(() => {
+    if (!fullPack) return;
+    let active = true;
+    setGuideBusy(true);
+    setGuideError("");
+    getGuide("deal", o.id, demo)
+      .then(async (g) => {
+        const record =
+          demo && !g.terms && o.inventory_id && !closed
+            ? await getGuide("stock", o.inventory_id, true)
+            : g;
+        if (active)
+          setGuide(
+            record.terms ?? (demo && closed ? defaultGuideTerms() : null),
+          );
+      })
+      .catch((e) => {
+        if (active) setGuideError(e.message);
+      })
+      .finally(() => {
+        if (active) setGuideBusy(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [fullPack, o.id, o.inventory_id, demo, closed, guideVersion]);
+  const reviewedGuide = guide ?? defaultGuideTerms();
+  const customWarranty =
+    reviewedGuide.warranty === "dealer" &&
+    !standardWrittenWarranty(reviewedGuide);
+  const writtenFiles = dealFiles.filter(
+    (f) =>
+      f.opportunity_id === o.id &&
+      /\.pdf$/i.test(f.name) &&
+      ["signed", "other", "packet"].includes(f.kind),
+  );
   const savedPolicy =
     o.status === "sold" || o.status === "lost"
       ? o.sale_snapshot?.insurance
@@ -260,6 +360,7 @@ export function SoldPack({
       demo,
       savedPolicy,
       controller.signal,
+      closingTime,
     )
       .then((card) => {
         if (!controller.signal.aborted) setInsuranceCard(card);
@@ -274,15 +375,34 @@ export function SoldPack({
         if (!controller.signal.aborted) setInsuranceLoading(false);
       });
     return () => controller.abort();
-  }, [customer.id, o.id, demo, mode, formIds, policyKey, insuranceRetry]);
+  }, [
+    customer.id,
+    o.id,
+    demo,
+    mode,
+    formIds,
+    policyKey,
+    insuranceRetry,
+    closingTime,
+  ]);
   useEffect(() => {
     if (mode !== "pack" || formIds) return;
+    if (closed && !closingTime) {
+      setLicenses([]);
+      setLicenseLoading(false);
+      return;
+    }
     const controller = new AbortController();
     setLicenseLoading(true);
     setLicenseError("");
     void Promise.all(
       licenseKey.split(":").map(async (id) => {
-        const license = await customerLicense(id, demo, controller.signal);
+        const license = await customerLicense(
+          id,
+          demo,
+          controller.signal,
+          closingTime,
+        );
         return license
           ? { name: id === customer.id ? customer.name : "Co-buyer", license }
           : null;
@@ -309,6 +429,8 @@ export function SoldPack({
     return () => controller.abort();
   }, [
     licenseKey,
+    closingTime,
+    closed,
     customer.id,
     customer.name,
     demo,
@@ -321,14 +443,33 @@ export function SoldPack({
     () => documentContext(workspace, customer, o),
     [workspace, customer, o],
   );
+  const manualVehicle = printVehicleSchema.safeParse({
+    vin: context["vehicle.vin"],
+    year: Number(context["vehicle.year"]),
+    make: context["vehicle.make"],
+    model: context["vehicle.model_trim"],
+    trim: "",
+    stock_number: context["vehicle.stock_number"],
+    mileage: Number(context["vehicle.mileage"] || 0),
+    color: context["vehicle.color"] ?? "",
+  });
+  const guideVehicle =
+    stock ??
+    (manualVehicle.success
+      ? { ...manualVehicle.data, id: o.id, price: 0 }
+      : null);
   const forms = useMemo(() => {
     return mode === "mvr2"
       ? [mvr2Form]
       : formIds?.length
         ? selectedPrintForms(formIds)
-        : soldPackForms(variant);
-  }, [variant, formIds, mode]);
-  const form = mode === "mvr2" ? mvr2Form : forms[index],
+        : soldPackForms(variant).filter(
+            (f) =>
+              f.id !== "warranty" || standardWrittenWarranty(reviewedGuide),
+          );
+  }, [variant, formIds, mode, reviewedGuide]);
+  const form =
+      mode === "mvr2" ? mvr2Form : forms[Math.min(index, forms.length - 1)],
     section = Number(paperwork.$mvr2?.section) || 1,
     values = formValues(form, context, paperwork, section);
   useEffect(() => {
@@ -374,6 +515,12 @@ export function SoldPack({
     return false;
   }
   async function output(print: boolean, test = false) {
+    if (needsAgreement) {
+      setError(
+        "Select the agreed proposal for this vehicle in Desking before printing the signing packet.",
+      );
+      return;
+    }
     const win = print ? window.open("", "_blank") : null;
     if (win) {
       win.document.title = "Preparing paperwork";
@@ -382,6 +529,52 @@ export function SoldPack({
     setWorking(true);
     setError("");
     try {
+      if (fullPack && (guideBusy || guideError))
+        throw Error(guideError || "Loading the saved Buyers Guide.");
+      if (
+        fullPack &&
+        closed &&
+        (archive.length > 0 || historicalReview) &&
+        (!correction || correctionReason.trim().length < 3)
+      )
+        throw Error(
+          "Open an archived original or enter a reason for generating a new copy.",
+        );
+      if (fullPack && closed && !guide)
+        throw Error(
+          "This historical deal has no recorded final Guide. Use the archived originals or file a reviewed correction in the Vault.",
+        );
+      if (
+        fullPack &&
+        customWarranty &&
+        !writtenFiles.some((f) => f.id === writtenWarranty)
+      )
+        throw Error(
+          "Select the reviewed, matching written warranty PDF from this deal or upload it in the Vault.",
+        );
+      if (fullPack && !closed && !demo) {
+        const current = await getGuide("deal", o.id, false);
+        if (
+          JSON.stringify(
+            guideTermsSchema.parse(current.terms ?? defaultGuideTerms()),
+          ) !== JSON.stringify(guideTermsSchema.parse(reviewedGuide))
+        )
+          throw Error(
+            "Buyers Guide terms changed. Close and reopen the packet before printing.",
+          );
+        if (current.revision === 0 && canDesk(workspace.member.role)) {
+          await saveGuide(
+            {
+              scope: "deal",
+              id: o.id,
+              revision: current.revision,
+              terms: reviewedGuide,
+              reason: "Final terms selected for signing packet",
+            },
+            false,
+          );
+        }
+      }
       if (!(await save())) {
         win?.close();
         return;
@@ -390,6 +583,49 @@ export function SoldPack({
         mode === "pack"
           ? await buildSoldPack(context, paperwork, template, forms)
           : await buildMvr2(context, paperwork, template, test);
+      if (fullPack) {
+        const v = printVehicleSchema.safeParse({
+          vin: context["vehicle.vin"],
+          year: Number(context["vehicle.year"]),
+          make: context["vehicle.make"],
+          model: context["vehicle.model_trim"],
+          trim: "",
+          stock_number: context["vehicle.stock_number"],
+          mileage: Number(context["vehicle.mileage"] || 0),
+          color: context["vehicle.color"] ?? "",
+        });
+        if (!v.success)
+          throw Error(
+            "Complete the vehicle VIN, stock, year, make and model before generating the final Buyers Guide.",
+          );
+        const [{ buildInventoryPrintPdf }, { PDFDocument }] = await Promise.all(
+          [import("../lib/inventory-print-pdf"), import("pdf-lib")],
+        );
+        const main = await PDFDocument.load(bytes);
+        async function append(input: Uint8Array) {
+          const extra = await PDFDocument.load(input);
+          for (const page of await main.copyPages(
+            extra,
+            extra.getPageIndices(),
+          ))
+            main.addPage(page);
+        }
+        await append(
+          await buildInventoryPrintPdf(
+            v.data,
+            guideDraftFromTerms(reviewedGuide, 0),
+          ),
+        );
+        if (customWarranty) {
+          const response = await fetch("/api/deal-files/" + writtenWarranty, {
+            cache: "no-store",
+          });
+          if (!response.ok)
+            throw Error("Written warranty could not be loaded.");
+          await append(new Uint8Array(await response.arrayBuffer()));
+        }
+        bytes = await main.save();
+      }
       if (mode === "pack" && !formIds && includeLicenses) {
         if (licenseLoading || licenseError)
           throw Error(
@@ -484,7 +720,10 @@ export function SoldPack({
                 kind: "packet",
                 document_date: dayKey(),
                 notes:
-                  "Finalized print packet, including selected license and insurance copies.",
+                  closed && (archive.length > 0 || historicalReview)
+                    ? "Corrected generated packet. Reason: " +
+                      correctionReason.trim()
+                    : "Generated signing packet with final Buyers Guide and selected identity and insurance copies. Signed originals are filed separately.",
               },
             );
           }
@@ -557,7 +796,143 @@ export function SoldPack({
           <X size={20} />
         </button>
       </header>
-      {mode === "pack" && (
+      {fullPack && closed && (
+        <section className="print-preflight">
+          <h3>Reprint archived paperwork</h3>
+          {archive.length ? (
+            archive.map((f) => (
+              <p key={f.id}>
+                <a
+                  href={`/api/deal-files/${f.id}?view=inline`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {f.id === signedJacket
+                    ? "Complete signed deal jacket"
+                    : f.kind === "signed"
+                      ? "Signed original"
+                      : "Generated packet"}{" "}
+                  · {f.name}
+                </a>{" "}
+                · {f.created_at.slice(0, 10)}
+              </p>
+            ))
+          ) : (
+            <p>
+              No archived signed file or generated packet is attached to this
+              deal.
+            </p>
+          )}
+          {!correction && guide && archive.length > 0 && (
+            <button
+              type="button"
+              className="btn small"
+              onClick={() => setCorrection(true)}
+            >
+              Generate corrected copy
+            </button>
+          )}
+          {!guide && !guideBusy && !guideError && (
+            <div>
+              <p>
+                Historical Guide terms were not recorded. Check the original
+                file before reconstructing this packet.
+              </p>
+              {canDesk(workspace.member.role) && guideVehicle && (
+                <button
+                  className="btn small"
+                  onClick={() => {
+                    setHistoricalReview(true);
+                    setEditGuide(true);
+                  }}
+                >
+                  Review historical terms for a corrected copy
+                </button>
+              )}
+            </div>
+          )}
+          {correction && (
+            <label>
+              Correction reason
+              <input
+                value={correctionReason}
+                maxLength={500}
+                onChange={(e) => setCorrectionReason(e.target.value)}
+              />
+            </label>
+          )}
+        </section>
+      )}
+      {fullPack && !originalOnly && (
+        <section className="print-preflight">
+          <strong>Final Buyers Guide</strong>
+          {needsAgreement && (
+            <p role="status">
+              Draft preview. Select the agreed proposal for this vehicle in
+              Desking to enable the signing packet.
+            </p>
+          )}
+          <p>
+            {guideBusy
+              ? "Reading saved terms…"
+              : guideError ||
+                `${reviewedGuide.guideLanguage === "es" ? "Español" : "English"} · ${reviewedGuide.warranty === "dealer" ? reviewedGuide.warrantyType + " dealer warranty" : reviewedGuide.warranty === "as_is" ? "As is" : "Implied warranties only"}`}
+          </p>
+          {guideError && (
+            <button
+              type="button"
+              className="btn small"
+              onClick={() => reloadGuide((n) => n + 1)}
+            >
+              Retry loading Guide
+            </button>
+          )}
+          {!closed && canDesk(workspace.member.role) && guideVehicle && (
+            <button
+              type="button"
+              className="btn small"
+              onClick={() => setEditGuide(true)}
+            >
+              Review negotiated Guide terms
+            </button>
+          )}
+          {customWarranty && (
+            <label>
+              Matching written warranty PDF
+              <select
+                value={writtenWarranty}
+                onChange={(e) => setWrittenWarranty(e.target.value)}
+              >
+                <option value="">Select a reviewed deal file…</option>
+                {writtenFiles.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </section>
+      )}
+      {editGuide && guideVehicle && (
+        <InventoryPrintMaterials
+          vehicle={guideVehicle}
+          onHistoricalReview={
+            historicalReview
+              ? (terms, reason) => {
+                  setGuide(terms);
+                  setCorrection(true);
+                  setCorrectionReason(reason);
+                }
+              : undefined
+          }
+          dealId={o.id}
+          demo={demo}
+          onSaved={() => reloadGuide((n) => n + 1)}
+          onClose={() => setEditGuide(false)}
+        />
+      )}
+      {mode === "pack" && !originalOnly && (
         <div className="print-preflight">
           <strong>Delivery review</strong>
           <p>
@@ -656,285 +1031,293 @@ export function SoldPack({
           )}
         </div>
       )}
-      <div className="paperwork-toolbar">
-        <button
-          className="btn small"
-          disabled={disabled || !dirty}
-          onClick={save}
-        >
-          <Save size={15} />
-          {dirty ? "Save corrections" : "Corrections saved"}
-        </button>
-        <button
-          className="btn small"
-          onClick={() => setShowShared(!showShared)}
-        >
-          Shared print details
-        </button>
-        <span className="paperwork-spacer" />
-        <button
-          className="btn small"
-          disabled={disabled}
-          onClick={() => output(false)}
-        >
-          <Download size={15} />
-          Download PDF
-        </button>
-        {mode === "mvr2" && (
+      <div hidden={originalOnly}>
+        <div className="paperwork-toolbar">
+          <button
+            className="btn small"
+            disabled={disabled || !dirty}
+            onClick={save}
+          >
+            <Save size={15} />
+            {dirty ? "Save corrections" : "Corrections saved"}
+          </button>
+          <button
+            className="btn small"
+            onClick={() => setShowShared(!showShared)}
+          >
+            Shared print details
+          </button>
+          <span className="paperwork-spacer" />
           <button
             className="btn small"
             disabled={disabled}
-            onClick={() => output(true, true)}
+            onClick={() => output(false)}
           >
-            Plain-paper test
+            <Download size={15} />
+            Download PDF
           </button>
-        )}
-        <button
-          className="btn primary small"
-          disabled={disabled}
-          onClick={() => output(true)}
-        >
-          <Printer size={15} />
-          {working
-            ? "Preparing…"
-            : mode === "pack"
-              ? "Open printable PDF"
-              : "Print text only"}
-        </button>
-      </div>
-      {error && (
-        <p className="form-error paperwork-alert" role="alert">
-          {error}
-        </p>
-      )}
-      {confirmClose && (
-        <div className="paperwork-unsaved">
-          <p>You have unsaved corrections.</p>
-          <button className="btn small" onClick={() => setConfirmClose(false)}>
-            Keep editing
-          </button>
-          <button className="btn small" onClick={onClose}>
-            Discard changes
-          </button>
+          {mode === "mvr2" && (
+            <button
+              className="btn small"
+              disabled={disabled}
+              onClick={() => output(true, true)}
+            >
+              Plain-paper test
+            </button>
+          )}
           <button
             className="btn primary small"
             disabled={disabled}
-            onClick={async () => {
-              if (await save()) onClose();
-            }}
+            onClick={() => output(true)}
           >
-            Save and close
+            <Printer size={15} />
+            {working
+              ? "Preparing…"
+              : mode === "pack"
+                ? "Open printable PDF"
+                : "Print text only"}
           </button>
         </div>
-      )}
-      {showShared && (
-        <section className="shared-print-details">
-          <p>
-            These values fill matching fields across the packet. A correction
-            made directly on a form takes priority. Saved only with this
-            opportunity’s paperwork.
+        {error && (
+          <p className="form-error paperwork-alert" role="alert">
+            {error}
           </p>
-          <div className="form-grid">
-            {sharedPrintFields.map(([key, label]) => (
-              <label key={key}>
-                {label}
-                <input
-                  value={String(paperwork.$common?.[key] ?? context[key] ?? "")}
-                  onChange={(e) => change("$common", key, e.target.value)}
-                  maxLength={250}
-                />
-              </label>
-            ))}
+        )}
+        {confirmClose && (
+          <div className="paperwork-unsaved">
+            <p>You have unsaved corrections.</p>
+            <button
+              className="btn small"
+              onClick={() => setConfirmClose(false)}
+            >
+              Keep editing
+            </button>
+            <button className="btn small" onClick={onClose}>
+              Discard changes
+            </button>
+            <button
+              className="btn primary small"
+              disabled={disabled}
+              onClick={async () => {
+                if (await save()) onClose();
+              }}
+            >
+              Save and close
+            </button>
           </div>
-        </section>
-      )}
-      <div className="paperwork-layout">
-        <aside className="paperwork-sidebar">
-          {mode === "pack" ? (
-            <>
-              <span className="eyebrow">
-                {forms.length} FORMS · IN PRINT ORDER
-              </span>
-              <nav aria-label={titleCaseId ? "DMV forms" : "Sold pack forms"}>
-                {forms.map((f, i) => (
-                  <button
-                    key={f.id}
-                    className={i === index ? "selected" : ""}
-                    onClick={() => {
-                      setIndex(i);
-                      setPageIndex(0);
-                    }}
-                    aria-current={i === index ? "page" : undefined}
-                  >
-                    <span>{String(i + 1).padStart(2, "0")}</span>
-                    {f.title}
-                  </button>
-                ))}
-              </nav>
-              <p>
-                Click the highlighted fields to edit. Signatures and notarial
-                sections stay blank for execution.
-              </p>
-              {forms.some((f) => f.id === "MVR-6TT") && (
-                <p>
-                  MVR-6TT is Title in Transit and applies when the original
-                  title is unavailable. Review certifications and omit any
-                  inapplicable pages in the print dialog.
-                </p>
-              )}
-              {form.source?.url && (
-                <p>
-                  <a href={form.source.url} target="_blank" rel="noreferrer">
-                    Official blank PDF
-                  </a>
-                </p>
-              )}
-            </>
-          ) : (
-            <>
-              <h3>Printer alignment</h3>
-              <label>
-                Reassignment section
-                <select
-                  value={section}
-                  onChange={(e) => change("$mvr2", "section", e.target.value)}
-                >
-                  {[1, 2, 3].map((n) => (
-                    <option key={n} value={n}>
-                      Section {n}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {[
-                ["x", "Horizontal offset (points)"],
-                ["y", "Vertical offset (points)"],
-                ["scale", "Scale (%)"],
-              ].map(([key, label]) => (
+        )}
+        {showShared && (
+          <section className="shared-print-details">
+            <p>
+              These values fill matching fields across the packet. A correction
+              made directly on a form takes priority. Saved only with this
+              opportunity’s paperwork.
+            </p>
+            <div className="form-grid">
+              {sharedPrintFields.map(([key, label]) => (
                 <label key={key}>
                   {label}
                   <input
-                    type="number"
-                    step={key === "scale" ? "0.1" : "0.5"}
-                    min={key === "scale" ? 95 : -36}
-                    max={key === "scale" ? 105 : 36}
                     value={String(
-                      paperwork.$mvr2?.[key] ?? (key === "scale" ? 100 : 0),
+                      paperwork.$common?.[key] ?? context[key] ?? "",
                     )}
-                    onChange={(e) => change("$mvr2", key, e.target.value)}
+                    onChange={(e) => change("$common", key, e.target.value)}
+                    maxLength={250}
                   />
                 </label>
               ))}
-              <p>
-                Positive offsets move text right/down. 72 points = 1 inch. Print
-                at <strong>Actual size / 100%</strong>, without “Fit to page”.
-              </p>
-              <p>
-                The scan is a guide only. Text-only output contains no
-                background. Use a plain-paper test to align with your form
-                before loading the original.
-              </p>
-              <p>
-                Only the selected reassignment section and vehicle header will
-                print. Odometer and damage disclosures require your review.
-              </p>
-            </>
-          )}
-          {demo && (
-            <p className="fine-print">
-              Demo corrections stay in this browser session.
-            </p>
-          )}
-        </aside>
-        <main className="paperwork-canvas">
-          <div className="paperwork-page-heading">
-            <FileText size={17} />
-            <strong>{form.title}</strong>
-            {mode === "pack" && (
-              <span>
-                {index + 1} / {forms.length}
-              </span>
-            )}
-          </div>
-          {!context["deal.price"] && (
-            <p className="paperwork-hint">
-              No matching saved Desking proposal. Deal amounts remain blank;
-              save a proposal or enter the amounts on the forms.
-            </p>
-          )}
-          {form.id === "trade-MVR-63" && (
-            <p className="paperwork-hint">
-              MVR-63 cannot be used when a lienholder holds the title. Those
-              trades require the secure MVR-63A form. Verify the trade’s legal
-              owner and attorney before signing.
-            </p>
-          )}
-          {titleCaseId && (
-            <p className="paperwork-hint">
-              {titleFormCatalog.find((f) => f.id === form.id)?.help}
-            </p>
-          )}
-          <PdfPage
-            key={form.id + ":" + pageIndex}
-            form={form}
-            values={values}
-            onField={fieldChange}
-            section={section}
-            pageIndex={pageIndex}
-          />
-          {form.pages.length > 1 && (
-            <nav className="paperwork-paging" aria-label="PDF pages">
-              <button
-                className="btn small"
-                disabled={pageIndex === 0}
-                onClick={() => setPageIndex((p) => p - 1)}
-              >
-                <ChevronLeft size={14} /> Previous page
-              </button>
-              <span>
-                Page {pageIndex + 1} of {form.pages.length} · All pages print
-              </span>
-              <button
-                className="btn small"
-                disabled={pageIndex === form.pages.length - 1}
-                onClick={() => setPageIndex((p) => p + 1)}
-              >
-                Next page <ChevronRight size={14} />
-              </button>
-            </nav>
-          )}
-          <p className="paperwork-hint">
-            Review every completed field before signing. Preview edits stay with
-            this opportunity and do not change the original customer or Desking
-            record.
-          </p>
-          {mode === "pack" && (
-            <div className="paperwork-paging">
-              <button
-                className="btn small"
-                disabled={index === 0}
-                onClick={() => {
-                  setIndex((i) => i - 1);
-                  setPageIndex(0);
-                }}
-              >
-                <ChevronLeft size={14} />
-                Previous form
-              </button>
-              <button
-                className="btn small"
-                disabled={index === forms.length - 1}
-                onClick={() => {
-                  setIndex((i) => i + 1);
-                  setPageIndex(0);
-                }}
-              >
-                Next form
-                <ChevronRight size={14} />
-              </button>
             </div>
-          )}
-        </main>
+          </section>
+        )}
+        <div className="paperwork-layout">
+          <aside className="paperwork-sidebar">
+            {mode === "pack" ? (
+              <>
+                <span className="eyebrow">
+                  {forms.length} FORMS · IN PRINT ORDER
+                </span>
+                <nav aria-label={titleCaseId ? "DMV forms" : "Sold pack forms"}>
+                  {forms.map((f, i) => (
+                    <button
+                      key={f.id}
+                      className={i === index ? "selected" : ""}
+                      onClick={() => {
+                        setIndex(i);
+                        setPageIndex(0);
+                      }}
+                      aria-current={i === index ? "page" : undefined}
+                    >
+                      <span>{String(i + 1).padStart(2, "0")}</span>
+                      {f.title}
+                    </button>
+                  ))}
+                </nav>
+                <p>
+                  Click the highlighted fields to edit. Signatures and notarial
+                  sections stay blank for execution.
+                </p>
+                {forms.some((f) => f.id === "MVR-6TT") && (
+                  <p>
+                    MVR-6TT is Title in Transit and applies when the original
+                    title is unavailable. Review certifications and omit any
+                    inapplicable pages in the print dialog.
+                  </p>
+                )}
+                {form.source?.url && (
+                  <p>
+                    <a href={form.source.url} target="_blank" rel="noreferrer">
+                      Official blank PDF
+                    </a>
+                  </p>
+                )}
+              </>
+            ) : (
+              <>
+                <h3>Printer alignment</h3>
+                <label>
+                  Reassignment section
+                  <select
+                    value={section}
+                    onChange={(e) => change("$mvr2", "section", e.target.value)}
+                  >
+                    {[1, 2, 3].map((n) => (
+                      <option key={n} value={n}>
+                        Section {n}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {[
+                  ["x", "Horizontal offset (points)"],
+                  ["y", "Vertical offset (points)"],
+                  ["scale", "Scale (%)"],
+                ].map(([key, label]) => (
+                  <label key={key}>
+                    {label}
+                    <input
+                      type="number"
+                      step={key === "scale" ? "0.1" : "0.5"}
+                      min={key === "scale" ? 95 : -36}
+                      max={key === "scale" ? 105 : 36}
+                      value={String(
+                        paperwork.$mvr2?.[key] ?? (key === "scale" ? 100 : 0),
+                      )}
+                      onChange={(e) => change("$mvr2", key, e.target.value)}
+                    />
+                  </label>
+                ))}
+                <p>
+                  Positive offsets move text right/down. 72 points = 1 inch.
+                  Print at <strong>Actual size / 100%</strong>, without “Fit to
+                  page”.
+                </p>
+                <p>
+                  The scan is a guide only. Text-only output contains no
+                  background. Use a plain-paper test to align with your form
+                  before loading the original.
+                </p>
+                <p>
+                  Only the selected reassignment section and vehicle header will
+                  print. Odometer and damage disclosures require your review.
+                </p>
+              </>
+            )}
+            {demo && (
+              <p className="fine-print">
+                Demo corrections stay in this browser session.
+              </p>
+            )}
+          </aside>
+          <main className="paperwork-canvas">
+            <div className="paperwork-page-heading">
+              <FileText size={17} />
+              <strong>{form.title}</strong>
+              {mode === "pack" && (
+                <span>
+                  {Math.min(index + 1, forms.length)} / {forms.length}
+                </span>
+              )}
+            </div>
+            {!context["deal.price"] && (
+              <p className="paperwork-hint">
+                No matching saved Desking proposal. Deal amounts remain blank;
+                save a proposal or enter the amounts on the forms.
+              </p>
+            )}
+            {form.id === "trade-MVR-63" && (
+              <p className="paperwork-hint">
+                MVR-63 cannot be used when a lienholder holds the title. Those
+                trades require the secure MVR-63A form. Verify the trade’s legal
+                owner and attorney before signing.
+              </p>
+            )}
+            {titleCaseId && (
+              <p className="paperwork-hint">
+                {titleFormCatalog.find((f) => f.id === form.id)?.help}
+              </p>
+            )}
+            <PdfPage
+              key={form.id + ":" + pageIndex}
+              form={form}
+              values={values}
+              onField={fieldChange}
+              section={section}
+              pageIndex={pageIndex}
+            />
+            {form.pages.length > 1 && (
+              <nav className="paperwork-paging" aria-label="PDF pages">
+                <button
+                  className="btn small"
+                  disabled={pageIndex === 0}
+                  onClick={() => setPageIndex((p) => p - 1)}
+                >
+                  <ChevronLeft size={14} /> Previous page
+                </button>
+                <span>
+                  Page {pageIndex + 1} of {form.pages.length} · All pages print
+                </span>
+                <button
+                  className="btn small"
+                  disabled={pageIndex === form.pages.length - 1}
+                  onClick={() => setPageIndex((p) => p + 1)}
+                >
+                  Next page <ChevronRight size={14} />
+                </button>
+              </nav>
+            )}
+            <p className="paperwork-hint">
+              Review every completed field before signing. Preview edits stay
+              with this opportunity and do not change the original customer or
+              Desking record.
+            </p>
+            {mode === "pack" && (
+              <div className="paperwork-paging">
+                <button
+                  className="btn small"
+                  disabled={index === 0}
+                  onClick={() => {
+                    setIndex((i) => i - 1);
+                    setPageIndex(0);
+                  }}
+                >
+                  <ChevronLeft size={14} />
+                  Previous form
+                </button>
+                <button
+                  className="btn small"
+                  disabled={index === forms.length - 1}
+                  onClick={() => {
+                    setIndex((i) => i + 1);
+                    setPageIndex(0);
+                  }}
+                >
+                  Next form
+                  <ChevronRight size={14} />
+                </button>
+              </div>
+            )}
+          </main>
+        </div>
       </div>
     </dialog>
   );

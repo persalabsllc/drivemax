@@ -1,3 +1,4 @@
+import { jacketQuote } from "./deal-jacket";
 import manifest from "../assets/forms/manifest.json";
 import titleManifest from "../assets/forms/title-forms.json";
 import { fiBillOfSale } from "./fi-menu";
@@ -117,16 +118,7 @@ export function documentContext(
     c = opportunityCustomer(customer, o),
     p = personFromCustomer(c),
     co = c.co_buyer;
-  const q = closed
-    ? o.sale_snapshot?.quote
-    : ws.quotes
-        .filter(
-          (q) =>
-            q.opportunity_id === o.id &&
-            (q.inventory_id ?? null) === o.inventory_id &&
-            (o.inventory_id || q.vehicle === o.vehicle_interest),
-        )
-        .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+  const q = jacketQuote(o, ws.quotes);
   const v =
     q?.vehicle_details ??
     (!closed && o.inventory_id

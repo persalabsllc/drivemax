@@ -1,3 +1,4 @@
+import { connectedCall, textCommand } from "./contact-outcomes";
 import {
   canManage,
   dayKey,
@@ -23,26 +24,39 @@ export function salesFunnel(
     const events = (ws.sales_events ?? []).filter(
       (e) => e.opportunity_id === o.id,
     );
-    const contacts = [
-      ...events.filter((e) => e.event === "contacted").map((e) => e.created_at),
-      ...ws.activities
-        .filter((a) => a.opportunity_id === o.id && a.kind === "call")
-        .map((a) => a.created_at),
-      ...(ws.messages ?? [])
+    const calls = ws.activities.filter(
+      (a) => a.opportunity_id === o.id && a.kind === "call",
+    );
+    const messages = (ws.messages ?? []).filter(
+      (m) => m.opportunity_id === o.id,
+    );
+    const attempts = [
+      ...calls.map((a) => a.created_at),
+      ...messages
         .filter(
           (m) =>
-            m.opportunity_id === o.id &&
             m.direction === "outbound" &&
             ["sent", "delivered"].includes(m.status) &&
             m.created_by !== "00000000-0000-4000-8000-000000000000",
         )
-        .map((m) => m.updated_at),
+        .map((m) => m.sent_at ?? m.updated_at),
     ]
       .filter((t) => t >= o.created_at)
       .sort();
+    const firstAttempt = attempts[0];
+    const contacted =
+      calls.some((a) => connectedCall(a.body)) ||
+      messages.some(
+        (m) =>
+          m.direction === "inbound" &&
+          m.status === "received" &&
+          !textCommand(m),
+      ) ||
+      (ws.facebook_messages ?? []).some((m) => m.opportunity_id === o.id);
     return {
       o,
-      contacted: contacts.length > 0,
+      attempted: attempts.length > 0,
+      contacted,
       appointed:
         events.some((e) => e.event === "appointment") ||
         (ws.appointments ?? []).some((a) => a.opportunity_id === o.id),
@@ -55,10 +69,10 @@ export function salesFunnel(
             ["arrived", "completed"].includes(a.status),
         ),
       sold: o.status === "sold",
-      response: contacts[0]
+      response: firstAttempt
         ? Math.max(
             0,
-            (Date.parse(contacts[0]) - Date.parse(o.created_at)) / 60000,
+            (Date.parse(firstAttempt) - Date.parse(o.created_at)) / 60000,
           )
         : null,
     };
@@ -66,6 +80,7 @@ export function salesFunnel(
   const records = cohort.map(facts);
   const summarize = (rows: typeof records) => ({
     leads: rows.length,
+    attempted: rows.filter((r) => r.attempted).length,
     contacted: rows.filter((r) => r.contacted).length,
     appointments: rows.filter((r) => r.appointed).length,
     shows: rows.filter((r) => r.shown).length,

@@ -1,3 +1,4 @@
+import { jacketQuote } from "./deal-jacket";
 import { z } from "zod";
 import type { PricingSnapshot } from "./protection-pricing";
 import type { Workspace, Quote, Customer } from "./model";
@@ -357,21 +358,7 @@ export function validateProtectionSource(ws: Workspace, c: ProtectionInput) {
       q.customer_id === c.customer_id,
   );
   const o = ws.opportunities.find((o) => o.id === c.opportunity_id);
-  const latest =
-    o?.status === "sold"
-      ? o.sale_snapshot?.quote
-      : ws.quotes
-          .filter(
-            (q) =>
-              q.opportunity_id === c.opportunity_id &&
-              (q.inventory_id ?? null) === o?.inventory_id &&
-              (!!o?.inventory_id || q.vehicle === o?.vehicle_interest),
-          )
-          .sort(
-            (a, b) =>
-              b.created_at.localeCompare(a.created_at) ||
-              b.id.localeCompare(a.id),
-          )[0];
+  const latest = o ? jacketQuote(o, ws.quotes) : null;
   if (
     !q ||
     latest?.id !== q.id ||

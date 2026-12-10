@@ -9,6 +9,7 @@ import {
 } from "./model";
 
 export type AttentionItem = {
+  assigned_to?: string|null;
   key: string;
   kind: "reply" | "failed" | "lead" | "website" | "facebook" | "task" | "chat";
   id: string;
@@ -21,6 +22,7 @@ export type AttentionItem = {
   created_at: string;
 };
 export type AttentionFeed = {
+  waitingChats?: AttentionItem[];
   emailQueue?: { pending: number };
   items: AttentionItem[];
   total: number;

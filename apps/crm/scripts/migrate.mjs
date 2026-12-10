@@ -2,6 +2,7 @@ import { verifyWebsiteActivity } from "./verify-website-activity.mjs";
 import { verifyCompanyChecks } from "./verify-company-checks.mjs";
 import { configureCompanyCheckBank } from "./configure-company-check-bank.mjs";
 import { verifyCustomerGallery } from "./verify-customer-gallery.mjs";
+import { verifyDealJacket } from "./verify-deal-jacket.mjs";
 import { verifyLenderFinance } from "./verify-lender-finance.mjs";
 import { verifyWebsiteChat } from "./verify-website-chat.mjs";
 import { verifyFinancePermissions } from "./verify-finance-permissions.mjs";
@@ -162,6 +163,8 @@ if (process.env.VERCEL_ENV === "production") {
     );
     await verifyFinancePermissions(client);
     await verifyLenderFinance(client);
+    await verifyDealJacket(client);
+    console.log("Verified agreed proposal, tax review, closing snapshot, and funding ownership with rolled-back fixtures.");
     console.log(
       "Verified lender reserve, bank fees, sale snapshots, commission calculations and audited settlement corrections; all fixtures rolled back.",
     );

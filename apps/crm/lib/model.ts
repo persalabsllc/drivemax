@@ -1,3 +1,4 @@
+import { canAgree, dealJacketErrors, jacketQuote } from "./deal-jacket";
 import { canManage, canRunCommand, type StaffRole } from "./permissions";
 import { lenderFinanceSchema } from "./lender-finance-schema";
 export { canManage } from "./permissions";
@@ -63,6 +64,12 @@ import {
 import { clearCoBuyerPaperwork } from "./co-buyer-paperwork";
 import type { FacebookMessage } from "./facebook";
 import { attentionCommand } from "./attention-schema";
+import {
+  stockCommands,
+  type StockEntry,
+  type MatchResult,
+} from "./stock-workflow";
+import { demoStockWorkflow } from "./stock-workflow-demo";
 import { appraisalCommands, type Appraisal } from "./appraisals";
 import { demoAppraisal } from "./appraisals-demo";
 import {
@@ -79,7 +86,7 @@ import {
   type InventoryPrep,
   type SalesEvent,
   type DealFile,
-} from "./sales-work";
+} from "./sales-work-schema";
 import { demoSalesWork } from "./sales-work-demo";
 import type { AttentionFeed } from "./attention";
 import type { WebsiteInventoryLink } from "./website-inventory";
@@ -161,6 +168,8 @@ export type Customer = {
   updated_at: string;
 };
 export type Opportunity = {
+  agreed_quote_id?: string | null;
+  paper_exception?: string | null;
   co_buyer_id?: string | null;
   co_buyer?: Person | null;
   assigned_to?: string | null;
@@ -181,6 +190,7 @@ export type Opportunity = {
   created_at: string;
   updated_at: string;
   sale_snapshot: {
+    paper_exception?: string;
     customer: Customer;
     quote: Quote | null;
     insurance: Insurance | null;
@@ -224,6 +234,7 @@ export type Visit = {
   outcome: "browsing" | "unsold" | "sold";
 };
 export type Activity = {
+  repeat_inquiry_id?: string | null;
   opportunity_id?: string | null;
   id: string;
   org_id: string;
@@ -234,6 +245,7 @@ export type Activity = {
   created_by: string;
 };
 export type Task = {
+  due_at?: string | null;
   channel?: "call" | "email" | "sms" | "task";
   assigned_to?: string | null;
   opportunity_id?: string | null;
@@ -309,6 +321,17 @@ export type Workspace = {
   temp_tags?: TempTag[];
   title_documents?: TitleDocument[];
   title_events?: TitleEvent[];
+  stock_readiness?: {
+    id: string;
+    org_id: string;
+    stage: InventoryPrep["stage"];
+    title_received: boolean;
+    due_on: string | null;
+    listing_status: string | null;
+    advertised_price: number | null;
+  }[];
+  stock_entries?: StockEntry[];
+  match_results?: MatchResult[];
   appraisals?: Appraisal[];
   workflow_rules?: WorkflowRule[];
   workflow_jobs?: WorkflowJob[];
@@ -323,6 +346,7 @@ export type Workspace = {
   email_settings?: EmailSettings;
   email_signature?: EmailSignature | null;
   email_connection?: EmailConnection;
+  sms_connection?: { configured: boolean; sender: string };
   website_inventory?: WebsiteInventoryLink[];
   facebook_messages?: FacebookMessage[];
   attention?: AttentionFeed;
@@ -338,7 +362,13 @@ export type Workspace = {
   trades?: TradeIntake[];
   commissions?: Commission[];
   messages?: Message[];
-  org: { id: string; name: string; slug: string };
+  org: {
+    id: string;
+    name: string;
+    slug: string;
+    staffed_hours?: ([string, string] | null)[];
+    staffed_hours_revision?: number;
+  };
   member: { id: string; name: string; role: string; staff_id?: string };
   staff: Staff[];
   customers: Customer[];
@@ -461,10 +491,12 @@ export const quoteSchema = z
     mode: z.enum(["cash", "finance"]).optional(),
     taxMode: z.enum(["auto", "manual"]).optional(),
     taxReason: z.string().max(500).optional(),
+    reviewedTaxBasis: z.string().max(100).optional(),
     addOns: amount.optional(),
     serviceContract: amount.optional(),
     otherTaxes: amount.optional(),
     daysToFirstPayment: z.number().int().min(30).max(365).optional(),
+    customerPresentation: z.literal(2).optional(),
     showAPR: z.boolean().optional(),
     showProtectionProducts: z.boolean().optional(),
     financeOptions: z
@@ -533,6 +565,7 @@ export const commandSchema = z.discriminatedUnion("type", [
   ...reportCommands,
   ...businessCommands,
   ...customerLinkCommands,
+  ...stockCommands,
   ...appraisalCommands,
   z.object({
     type: z.literal("save_profile_name"),
@@ -585,7 +618,16 @@ export const commandSchema = z.discriminatedUnion("type", [
     opportunity: opportunitySchema,
   }),
   z.object({
+    type: z.literal("accept_deal_quote"),
+    id: z.uuid(),
+    quote_id: z.uuid(),
+    expected_agreed_quote_id: z.uuid().nullable(),
+  }),
+  z.object({
     type: z.literal("close_opportunity"),
+    accepted_quote_id: z.uuid().optional(),
+    expected_agreed_quote_id: z.uuid().nullable().optional(),
+    paper_exception: z.string().trim().min(8).max(500).optional(),
     id: z.uuid(),
     outcome: z.enum(["sold", "lost"]),
     reason: z.string().trim().max(2000).optional(),
@@ -634,7 +676,19 @@ export const commandSchema = z.discriminatedUnion("type", [
     customer_id: z.uuid(),
     opportunity_id: z.uuid().nullable().optional(),
   }),
-  z.object({ type: z.literal("check_out"), id: z.uuid() }),
+  z.object({
+    type: z.literal("check_out"),
+    id: z.uuid(),
+    follow_up: z
+      .object({
+        reason: z.string().trim().min(1).max(200),
+        action: z.string().trim().min(2).max(160),
+        assigned_to: z.uuid(),
+        due_date: date,
+        due_at: z.iso.datetime({ offset: true }).optional(),
+      })
+      .optional(),
+  }),
   z.object({ type: z.literal("mark_sold"), customer_id: z.uuid() }),
   z.object({
     type: z.literal("create_task"),
@@ -649,6 +703,9 @@ export const commandSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("complete_task"), id: z.uuid() }),
   z.object({
     type: z.literal("save_quote"),
+    expected_opportunity_updated_at: z.iso
+      .datetime({ offset: true })
+      .optional(),
     opportunity_id: z.uuid().optional(),
     customer_id: z.uuid(),
     vehicle: text.min(1),
@@ -688,6 +745,30 @@ function demoCommandInner(
     if (matches.some((m) => !c.duplicate_reviewed_ids?.includes(m.id)))
       throw Error(duplicateError);
   }
+  if (parsed.type === "accept_deal_quote") {
+    const next = structuredClone(ws);
+    const o = next.opportunities.find(
+      (o) => o.id === parsed.id && opportunityOpen(o),
+    );
+    const q = next.quotes.find((q) => q.id === parsed.quote_id);
+    if (!o || !q || !canAgree(o, q)) throw Error(dealJacketErrors[1]);
+    if ((o.agreed_quote_id ?? null) !== parsed.expected_agreed_quote_id)
+      throw Error(dealJacketErrors[2]);
+    o.agreed_quote_id = q.id;
+    return next;
+  }
+  const stockResult = demoStockWorkflow(ws, parsed, now);
+  if (stockResult) return stockResult;
+  if (
+    parsed.type === "save_quote" &&
+    parsed.expected_opportunity_updated_at &&
+    !ws.opportunities.some(
+      (o) =>
+        o.id === parsed.opportunity_id &&
+        o.updated_at === parsed.expected_opportunity_updated_at,
+    )
+  )
+    throw Error(dealJacketErrors[7]);
   const pricingResult = demoPricing(ws, parsed, now);
   if (pricingResult) return pricingResult;
   if (parsed.type === "save_quote")
@@ -1127,6 +1208,7 @@ function baseDemoCommand(
     if (!o || !opportunityOpen(o))
       throw Error("Closed opportunity is read-only");
     Object.assign(o, canonical(p.opportunity, o), { updated_at: stamp });
+    if (o.agreed_quote_id && !jacketQuote(o,s.quotes)) o.agreed_quote_id=null;
     if (p.opportunity.assigned_to !== undefined)
       assign(o, p.opportunity.assigned_to);
     activity(
@@ -1154,6 +1236,25 @@ function baseDemoCommand(
       v.status = "sold";
       o.vehicle_details = inventorySnapshot(v);
     }
+    let closingQuote = jacketQuote(o, s.quotes);
+    if (
+      p.type === "close_opportunity" &&
+      outcome === "sold" &&
+      (p.accepted_quote_id || p.paper_exception)
+    ) {
+      if ((o.agreed_quote_id ?? null) !== (p.expected_agreed_quote_id ?? null))
+        throw Error(dealJacketErrors[2]);
+      if (p.accepted_quote_id) {
+        const q = s.quotes.find((q) => q.id === p.accepted_quote_id);
+        if (!q || !canAgree(o, q)) throw Error(dealJacketErrors[1]);
+        closingQuote = q;
+      } else {
+        if (!canManage(s.member.role)) throw Error(dealJacketErrors[3]);
+        closingQuote = null;
+      }
+      o.agreed_quote_id = closingQuote?.id ?? null;
+      o.paper_exception = closingQuote ? null : p.paper_exception || null;
+    }
     o.status = outcome;
     o.closed_at = stamp;
     o.sold_on = outcome === "sold" ? today : null;
@@ -1163,17 +1264,8 @@ function baseDemoCommand(
       salesperson: s.staff.find((m) => m.id === o.assigned_to) ?? null,
       customer: structuredClone(opportunityCustomer(c, o)),
       insurance: structuredClone(c.insurance ?? null),
-      quote: structuredClone(
-        s.quotes
-          .filter(
-            (q) =>
-              q.opportunity_id === o.id &&
-              (o.inventory_id
-                ? q.inventory_id === o.inventory_id
-                : q.vehicle === o.vehicle_interest),
-          )
-          .sort((a, b) => b.created_at.localeCompare(a.created_at))[0] ?? null,
-      ),
+      quote: structuredClone(closingQuote),
+      ...(o.paper_exception ? {paper_exception:o.paper_exception}:{}),
     };
     s.tasks
       .filter(
@@ -1283,11 +1375,29 @@ function baseDemoCommand(
         )
           task(
             v.customer_id,
-            "Follow up after showroom visit",
-            addDays(today, 1),
+            p.follow_up?.action ?? "Follow up after showroom visit",
+            p.follow_up?.due_date ?? addDays(today, 1),
             "unsold_followup",
             v.opportunity_id ?? null,
           );
+      }
+      if (p.follow_up) {
+        const followTask = s.tasks.findLast(
+          (t) =>
+            t.customer_id === v.customer_id &&
+            t.opportunity_id === v.opportunity_id &&
+            t.title === p.follow_up?.action,
+        );
+        if (followTask) {
+          followTask.assigned_to = validAssignee(p.follow_up.assigned_to);
+          followTask.due_at = p.follow_up.due_at;
+        }
+        activity(
+          v.customer_id,
+          "Visit outcome: " + p.follow_up.reason + " · " + p.follow_up.action,
+          "note",
+          v.opportunity_id ?? null,
+        );
       }
       activity(
         v.customer_id,

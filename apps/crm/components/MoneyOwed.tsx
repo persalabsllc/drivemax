@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Download, Plus, WalletCards } from "lucide-react";
 import {
   canManage,
@@ -15,6 +15,7 @@ import {
   moneyPlanSchema,
   paymentMethods,
   receivableRows,
+  receiptSign,
   suggestedMoneyPlan,
   type MoneyEntry,
 } from "../lib/business";
@@ -38,7 +39,9 @@ export function MoneyOwed({
   busy,
   error,
   onOpen,
+  initialOpportunityId,
 }: {
+  initialOpportunityId?: string;
   ws: Workspace;
   run: Run;
   busy: boolean;
@@ -48,6 +51,9 @@ export function MoneyOwed({
   const [filter, setFilter] = useState("active"),
     [search, setSearch] = useState(""),
     [selected, setSelected] = useState<string | null>(null);
+  useEffect(() => {
+    if (initialOpportunityId) setSelected(ws.sales?.find(s => s.opportunity_id === initialOpportunityId && s.status === "sold")?.id ?? null);
+  }, [initialOpportunityId, ws.sales]);
   if (!canManage(ws.member.role)) return null;
   const rows = receivableRows(ws, dayKey()),
     active = rows.filter((r) => r.sale.status === "sold"),
@@ -510,17 +516,17 @@ function MoneyDetail({
                       {e.kind === "lender" ? "Lender" : "Customer"}
                       <small>
                         {e.method}
-                        {e.reversal_of ? " · Correction" : ""}
+                        {e.store_return_id ? " · Returned deposit" : e.card_adjustment_type ? " · " + e.card_adjustment_type.replace("_", " ") : e.reversal_of ? " · Correction" : ""}
                       </small>
                     </td>
-                    <td>{fullMoney(e.amount * (e.reversal_of ? -1 : 1))}</td>
+                    <td>{fullMoney(e.amount * receiptSign(e))}</td>
                     <td>
                       {e.reference}
                       <small>{e.notes}</small>
                     </td>
                     <td>
                       {!closed &&
-                        !e.reversal_of &&
+                        !e.store_deposit_id && !e.store_return_id && !e.card_payment_id && !e.card_adjustment_of && !e.reversal_of &&
                         !row.entries.some((r) => r.reversal_of === e.id) && (
                           <button
                             className="text-btn"

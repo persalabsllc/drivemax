@@ -4,6 +4,7 @@ import { canManage } from "./permissions";
 export type Payment = {
   id: string;
   inventory_id: string | null;
+  opportunity_id?: string | null;
   stock_number: string;
   vehicle_name: string;
   employee_id: string;
@@ -30,6 +31,7 @@ export const paymentCommandSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("create"),
     id: z.uuid(),
+    opportunity_id: z.uuid().optional(),
     inventory_id: z.uuid("Select a vehicle from inventory.").optional(),
     manual_stock_number: z.string().trim().min(1, "Enter the stock number.").max(250).optional(),
     manual_vehicle_name: z.string().trim().max(160).optional(),

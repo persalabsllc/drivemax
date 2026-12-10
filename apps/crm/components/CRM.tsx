@@ -1,4 +1,29 @@
 "use client";
+import {
+  type Workspace,
+  type Customer,
+  type Task,
+  type Quote,
+  type PrintableQuote,
+  type QuoteValues,
+  type Command,
+  opportunityOpen,
+  opportunityCustomer,
+  dayKey,
+  addDays,
+  addMonths,
+  isOpenTask,
+  canManage,
+  myStaffId,
+  visibleTasks,
+  money,
+  fullMoney,
+  quoteMath,
+  defaultQuote,
+  demoCommand,
+} from "../lib/model";
+import { VisitCheckout } from "./VisitCheckout";
+import { getWorkspaceUpdate, workspaceSave } from "../lib/workspace-client";
 import { canDesk, canAccessView, roleLabel } from "../lib/permissions";
 import { CustomerGallery } from "./CustomerGallery";
 import { WebsiteActivity } from "./WebsiteActivity";
@@ -7,9 +32,10 @@ import { restrictWorkspace } from "../lib/workspace-permissions";
 import { ManagementReports } from "./ManagementReports";
 import { ServiceWorkspace } from "./ServiceWorkspace";
 import { ProtectionWorkspace } from "./ProtectionWorkspace";
-import { serviceOpen } from "../lib/service";
 import { MoneyOwed } from "./MoneyOwed";
-import { useState, useMemo, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
+import { WorkspaceSearch } from "./WorkspaceSearch";
+import { readProfileTab, readView, soldThisMonth, viewKeys, type WorkspaceView as View, type ProfileTab, type SearchHit } from "../lib/workspace-navigation";
 import { WorkToday } from "./WorkToday";
 import { TitleClerk } from "./TitleClerk";
 import { seedTitleClerk } from "../lib/title-clerk-demo";
@@ -35,7 +61,6 @@ import {
   Car,
   MessageSquare,
   Settings,
-  Search,
   Plus,
   ChevronRight,
   ChevronLeft,
@@ -63,30 +88,8 @@ import {
   Calculator,
   CreditCard,
 } from "lucide-react";
-import {
-  type Workspace,
-  type Customer,
-  type Task,
-  type Quote,
-  type PrintableQuote,
-  type QuoteValues,
-  type Command,
-  opportunityOpen,
-  opportunityCustomer,
-  dayKey,
-  addDays,
-  addMonths,
-  isOpenTask,
-  canManage,
-  myStaffId,
-  visibleTasks,
-  money,
-  fullMoney,
-  quoteMath,
-  defaultQuote,
-  demoCommand,
-} from "../lib/model";
-import { Avatar, Badge, Modal, Empty, SectionTitle, Go } from "./ui";
+
+import { Avatar, Badge, Modal, Empty, SectionTitle } from "./ui";
 import { CustomerProfile } from "./CustomerProfile";
 import { CustomerForm } from "./CustomerForm";
 import { InventoryView, InventoryForm } from "./Inventory";
@@ -108,7 +111,7 @@ import {
   appointmentTime,
   type Appointment,
 } from "../lib/appointments";
-import { AttentionCenter, useAttention } from "./Attention";
+import { useAttention } from "./Attention";
 import { AttentionBell } from "./AttentionBell";
 import type { AttentionItem } from "../lib/attention";
 import { TaskAction, MessageComposer, type Compose } from "./Communications";
@@ -123,54 +126,14 @@ import { showroomVisitContext } from "../lib/showroom";
 import { type InventoryVehicle, vehicleName } from "../lib/vehicles";
 import { signOut } from "../app/login/actions";
 
-type View =
-  | "Work Today"
-  | "Management reports"
-  | "Service"
-  | "Sales reports"
-  | "Overview"
-  | "Customers"
-  | "Inventory"
-  | "Showroom"
-  | "Planner"
-  | "Desking"
-  | "F&I Products"
-  | "Title Clerk"
-  | "Document Vault"
-  | "Appraisals"
-  | "Trade-ins"
-  | "Money owed"
-  | "Payments"
-  | "Accounting"
-  | "Conversations"
-  | "Customer gallery"
-  | "Website activity"
-  | "Website chat"
-  | "Workspace";
-const nav = [
-  { name: "Overview", icon: LayoutDashboard },
-  { name: "Showroom", icon: DoorOpen },
-  { name: "Inventory", icon: Car },
-  { name: "Work Today", icon: CheckCircle2 },
-  { name: "Customers", icon: Users },
-  { name: "Desking", icon: FileText },
-  { name: "F&I Products", icon: ShieldCheck },
-  { name: "Conversations", icon: MessageSquare },
-  { name: "Website chat", icon: MessageSquare },
-  { name: "Website activity", icon: TrendingUp },
-  { name: "Customer gallery", icon: Camera },
-  { name: "Planner", icon: CalendarDays },
-  { name: "Trade-ins", icon: RefreshCw },
-  { name: "Appraisals", icon: Car },
-  { name: "Title Clerk", icon: ShieldCheck },
-  { name: "Document Vault", icon: FolderLock },
-  { name: "Payments", icon: CreditCard },
-  { name: "Money owed", icon: Calculator },
-  { name: "Accounting", icon: TrendingUp },
-  { name: "Sales reports", icon: Target },
-  { name: "Management reports", icon: LayoutDashboard },
-  { name: "Service", icon: Car },
+const navGroups = [
+  { name: "Sales", items: [["Customers", Users], ["Conversations", MessageSquare], ["Website chat", MessageSquare], ["Showroom", DoorOpen], ["Planner", CalendarDays], ["Desking", FileText]] },
+  { name: "Inventory", items: [["Inventory", Car], ["Appraisals", Calculator], ["Trade-ins", RefreshCw]] },
+  { name: "Business office", items: [["Money owed", Calculator], ["Payments", CreditCard], ["Accounting", TrendingUp], ["Title Clerk", ShieldCheck], ["Document Vault", FolderLock], ["F&I Products", ShieldCheck], ["Service", Car]] },
+  { name: "Reports", items: [["Sales reports", Target], ["Management reports", LayoutDashboard], ["Website activity", TrendingUp], ["Customer gallery", Camera]] },
 ] as const;
+const recordParam: Partial<Record<View,string>> = {"Money owed":"opportunity",Payments:"payment",Inventory:"stock","Title Clerk":"case",Service:"order","Website chat":"thread"};
+const routeFields = ["view", "customer", "opportunity", "tab", "case", "stock", "order", "thread", "payment", "focus", "owner", "stage", "list"];
 const time = (d: string) =>
   new Date(d).toLocaleTimeString("en-US", {
     hour: "numeric",
@@ -200,19 +163,22 @@ export default function CRM({
     [serviceId, setServiceId] = useState<string | undefined>(undefined),
     [view, setView] = useState<View>("Overview"),
     [chatId, setChatId] = useState<string | undefined>(),
-    [search, setSearch] = useState(""),
+    [recordId, setRecordId] = useState<string | undefined>(),
+    [routeVersion,setRouteVersion]=useState(0),
+    [todayFilter, setTodayFilter] = useState("all"),
+    [todayScope, setTodayScope] = useState("all"),
+    [drill, setDrill] = useState(""),
+    [profileVersion, setProfileVersion] = useState(0),
     [stage, setStage] = useState("all"),
     [selected, setSelected] = useState<string | null>(null),
     [selectedOpp, setSelectedOpp] = useState<string | null>(null),
     [profileNewOpportunity, setProfileNewOpportunity] = useState(false),
-    [profileTab, setProfileTab] = useState<
-      "Activity" | "Details" | "Desking" | "Texts" | "Emails" | "Facebook"
-    >("Activity"),
+    [profileTab, setProfileTab] = useState<ProfileTab>("Activity"),
     [appointmentDialog, setAppointmentDialog] = useState<
       Appointment | "new" | null
     >(null),
     [modal, setModal] = useState<
-      "customer" | "task" | "call" | "sold" | "inventory" | null
+      "customer" | "task" | "call" | "inventory" | null
     >(null),
     [edit, setEdit] = useState<Customer | null>(null),
     [busy, setBusy] = useState(false),
@@ -233,49 +199,74 @@ export default function CRM({
     null,
   );
   const alerts = useAttention(ws, demo, busy);
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const id = params.get("customer");
-    if (id && initial.customers.some((c) => c.id === id)) {
-      setSelected(id);
-      setSelectedOpp(params.get("opportunity"));
-      setProfileTab("Activity");
-    } else if (params.get("view") === "work") setView("Work Today");
-    else if (params.get("view") === "payments" && canAccessView(initial.member.role, "Payments"))
-      setView("Payments");
-    else if (params.get("view") === "reports" && canManage(initial.member.role))
-      setView("Management reports");
-    else if (
-      params.get("view") === "service" &&
-      canManage(initial.member.role)
-    ) {
-      setView("Service");
-      setServiceId(params.get("order") ?? undefined);
+  const sidebar=useRef<HTMLElement>(null), menuButton=useRef<HTMLButtonElement>(null);
+  const [smallScreen,setSmallScreen]=useState(false);
+  useEffect(()=>{
+    const screen=window.matchMedia("(max-width:760px)");
+    const sync=()=>{setSmallScreen(screen.matches);if(!screen.matches)setMobileNav(false);};
+    sync(); screen.addEventListener("change",sync);
+    return ()=>screen.removeEventListener("change",sync);
+  },[]);
+  useEffect(()=>{
+    if(!mobileNav || !smallScreen) return;
+    const focusable=()=>Array.from(sidebar.current?.querySelectorAll<HTMLElement>("button:not([disabled]), a[href]") ?? []).filter(el=>el.getClientRects().length);
+    focusable()[0]?.focus();
+    function keys(e:KeyboardEvent){
+      if(e.key==="Escape"){e.preventDefault();setMobileNav(false);}
+      if(e.key==="Tab"){
+        const els=focusable(),first=els[0],last=els.at(-1);
+        if(e.shiftKey && document.activeElement===first){e.preventDefault();last?.focus();}
+        else if(!e.shiftKey && document.activeElement===last){e.preventDefault();first?.focus();}
+      }
     }
-  }, [initial]);
+    document.addEventListener("keydown",keys);return ()=>{document.removeEventListener("keydown",keys);menuButton.current?.focus();};
+  },[mobileNav,smallScreen]);
+  const workspaceRef = useRef(ws);
+  useEffect(() => { workspaceRef.current = ws; }, [ws]);
+  useEffect(() => {
+    function restore() {
+      const data = workspaceRef.current, params = new URLSearchParams(window.location.search);
+      const v = readView(params.get("view"), data.member.role), key = recordParam[v], id = key ? params.get(key) ?? undefined : undefined;
+      setView(v); setRecordId(id); setRouteVersion(n=>n+1); setServiceId(v === "Service" ? id : undefined); setChatId(v === "Website chat" ? id : undefined);
+      setDrill(v === "Overview" ? params.get("list") ?? "" : "");
+      setStage(params.get("stage") ?? "all");
+      setTodayFilter(params.get("focus") ?? "all"); setTodayScope(params.get("owner") ?? "all");
+      const customerId = params.get("customer"), hasCustomer = data.customers.some(c => c.id === customerId);
+      setSelected(hasCustomer ? customerId : null);
+      const opportunity = params.get("opportunity");
+      setSelectedOpp(hasCustomer && data.opportunities.some(o=>o.id===opportunity && o.customer_id===customerId) ? opportunity : null);
+      setProfileTab(readProfileTab(params.get("tab"),data.member.role)); setProfileNewOpportunity(false);
+      setProfileVersion(n=>n+1); setQuickQuoteOpen(false); setMobileNav(false); setModal(null);
+      setAppointmentDialog(null); setAttentionTask(null); setAttentionCompose(null); setPrintData(null);
+    }
+    restore(); window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, []);
+  const reportingInProgress = ws.report_runs?.some(run => run.state === "pending" || run.state === "running");
   useEffect(() => {
     if (
       demo ||
       busy ||
       selected ||
-      (view !== "Work Today" &&
-        view !== "Overview" &&
+      (view !== "Overview" &&
         view !== "Management reports")
     )
       return;
     let canceled = false;
+    let loading = false;
     const refreshQuietly = async () => {
-      if (document.visibilityState !== "visible") return;
+      if (loading || document.visibilityState !== "visible") return;
+      loading = true;
       try {
-        const response = await fetch("/api/workspace", { cache: "no-store" });
-        if (response.ok && !canceled) setWs(await response.json());
+        const update = await getWorkspaceUpdate(view === "Management reports" ? "reports" : "all", ws);
+        if (!canceled) setWs(previous => update.full ?? {...previous, ...update.patch});
       } catch {
         /* Header refresh remains available. */
-      }
+      } finally { loading = false; }
     };
     const timer = setInterval(
       refreshQuietly,
-      view === "Management reports" ? 5000 : 60000,
+      view === "Management reports" && reportingInProgress ? 5000 : 60000,
     );
     window.addEventListener("focus", refreshQuietly);
     return () => {
@@ -283,7 +274,7 @@ export default function CRM({
       clearInterval(timer);
       window.removeEventListener("focus", refreshQuietly);
     };
-  }, [demo, busy, selected, view]);
+  }, [demo, busy, selected, view, reportingInProgress]);
   const [attentionTask, setAttentionTask] = useState<Task | null>(null);
   const [attentionCompose, setAttentionCompose] = useState<{
     customer: Customer;
@@ -304,9 +295,9 @@ export default function CRM({
       ),
     todayVisits = ws.visits.filter((v) => dayKey(v.arrived_at) === today),
     overdue = openTasks.filter((t) => t.due_date < today),
-    soldMonth = ws.opportunities.filter((c) =>
-      c.sold_on?.startsWith(today.slice(0, 7)),
-    ),
+    activeCustomerIds = new Set(ws.opportunities.filter(o=>opportunityOpen(o) && (canManage(ws.member.role) || o.assigned_to===myStaffId(ws))).map(o=>o.customer_id)),
+    openCustomers = ws.customers.filter(c=>activeCustomerIds.has(c.id)),
+    soldMonth = soldThisMonth(ws,today),
     active = ws.visits.filter((v) => !v.departed_at);
   const plannedAppointments = appointmentsForRange(
     ws.appointments ?? [],
@@ -316,30 +307,66 @@ export default function CRM({
   );
   const findCustomer = (id: string | null) =>
     ws.customers.find((c) => c.id === id);
-  function navigate(v: View) {
-    if (!canAccessView(ws.member.role, v)) return;
-    const location = new URL(window.location.href);
-    if (v === "Payments" || location.searchParams.get("view") === "payments") {
-      if (v === "Payments") location.searchParams.set("view", "payments");
-      else location.searchParams.delete("view");
-      location.searchParams.delete("payment");
-      window.history.replaceState(window.history.state, "", location);
-    }
-    setQuickQuoteOpen(false);
-    setPrintData(null);
-    setStage("all");
-    setView(v);
-    setServiceId(undefined);
-    setMobileNav(false);
-    setSearch("");
+  function writeRoute(params: URLSearchParams, replace = false, profileEntry = false) {
+    const url = new URL(window.location.href); url.search = params.toString();
+    if (url.href === window.location.href) return;
+    const state = {crmProfileEntry:profileEntry};
+    if (replace) window.history.replaceState(state, "", url); else window.history.pushState(state, "", url);
   }
-  function openCustomer(c: Customer, opportunityId: string | null = null) {
-    setProfileNewOpportunity(false);
-    setSelectedOpp(opportunityId);
-    setSelected(c.id);
-    setProfileTab("Activity");
-    setNote("");
-    setError("");
+  function navigate(v:View,id?:string) {
+    if (!canAccessView(ws.member.role,v)) return;
+    const params = new URLSearchParams(window.location.search);
+    for(const key of routeFields) params.delete(key);
+    params.set("view",viewKeys[v]); const key=recordParam[v]; if(key && id) params.set(key,id);
+    if(v==="Overview"){ if(todayFilter!=="all") params.set("focus",todayFilter); if(todayScope!=="all") params.set("owner",todayScope); }
+    writeRoute(params); setView(v); setRecordId(id); setRouteVersion(n=>n+1);
+    setServiceId(v==="Service"?id:undefined); setChatId(v==="Website chat"?id:undefined);
+    setQuickQuoteOpen(false); setPrintData(null); setSelected(null); setStage("all"); setDrill(""); setMobileNav(false);
+    window.scrollTo({top:0});
+  }
+  function recordSelection(view:View,id:string|null) {
+    const key=recordParam[view]; if(!key) return;
+    const params=new URLSearchParams(window.location.search); params.set("view",viewKeys[view]);
+    if(id) params.set(key,id); else params.delete(key);
+    writeRoute(params,!id);
+  }
+  function changeQueue(filter:string,scope:string) {
+    setTodayFilter(filter); setTodayScope(scope);
+    const params=new URLSearchParams(window.location.search);
+    if(filter==="all") params.delete("focus"); else params.set("focus",filter);
+    if(scope==="all") params.delete("owner"); else params.set("owner",scope);
+    writeRoute(params,true);
+  }
+  function openDrill(list:string) {
+    setDrill(list); const params=new URLSearchParams(window.location.search);
+    if(list) params.set("list",list); else params.delete("list");
+    writeRoute(params,!list);
+  }
+  function profileRoute(id:string, opportunityId:string|null, tab:ProfileTab, replace=false) {
+    const params=new URLSearchParams(window.location.search);
+    params.set("customer",id);
+    if(opportunityId) params.set("opportunity",opportunityId); else params.delete("opportunity");
+    if(tab==="Activity") params.delete("tab"); else params.set("tab",tab.toLowerCase());
+    writeRoute(params,replace,replace ? Boolean(window.history.state?.crmProfileEntry) : true);
+  }
+  function openCustomerId(id:string, opportunityId:string|null=null, tab:ProfileTab="Activity") {
+    const safeTab=readProfileTab(tab,ws.member.role);
+    profileRoute(id,opportunityId,safeTab);
+    setProfileNewOpportunity(false); setSelectedOpp(opportunityId); setSelected(id);
+    setProfileTab(safeTab); setProfileVersion(n=>n+1); setNote(""); setError("");
+  }
+  function openCustomer(c:Customer, opportunityId:string|null=null, tab:ProfileTab="Activity") {
+    openCustomerId(c.id,opportunityId,tab);
+  }
+  function closeCustomer() {
+    if(window.history.state?.crmProfileEntry) { window.history.back(); return; }
+    const params=new URLSearchParams(window.location.search); params.delete("customer"); params.delete("opportunity"); params.delete("tab");
+    writeRoute(params,true); setSelected(null);
+  }
+  function openHit(hit:SearchHit) {
+    if(hit.kind==="Vehicle") return navigate("Inventory",hit.id);
+    if(hit.kind==="Title") return navigate("Title Clerk",hit.id);
+    openCustomerId(hit.customer ?? hit.id, hit.customer ? hit.id : null);
   }
   async function run(command: Command, message = "Saved") {
     setBusy(true);
@@ -373,19 +400,16 @@ export default function CRM({
         if (command.type === "save_inventory")
           id = command.id ?? next.inventory[0].id;
       } else {
-        const r = await fetch("/api/workspace", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(command),
-        });
-        const data = await r.json();
-        if (!r.ok) throw new Error(data.error);
-        setWs(data.workspace);
-        id = data.id;
-        if (command.type === "save_message")
-          revision = data.workspace.messages?.find(
-            (m: { id: string; revision: number }) => m.id === id,
-          )?.revision;
+        const result = await workspaceSave(command, ws);
+        id = result.id;
+        try {
+          const update = await getWorkspaceUpdate(result.refresh, ws);
+          setWs(previous => update.full ?? {...previous, ...update.patch});
+          if (command.type === "save_message")
+            revision = (update.full ?? update.patch)?.messages?.find(m => m.id === id)?.revision;
+        } catch {
+          setError("Saved. Refresh to see the updated records.");
+        }
       }
       setToast(message);
       setTimeout(() => setToast(""), 4000);
@@ -405,9 +429,7 @@ export default function CRM({
   }
   async function openAttention(item: AttentionItem) {
     if (item.kind === "chat") {
-      setChatId(item.id);
-      setSelected(null);
-      setView("Website chat");
+      navigate("Website chat",item.id);
       return;
     }
     setBusy(true);
@@ -432,8 +454,7 @@ export default function CRM({
       }
       const c = current.customers.find((c) => c.id === item.customer_id);
       if (c) {
-        openCustomer(c, item.opportunity_id);
-        setProfileTab(
+        openCustomer(c, item.opportunity_id,
           item.channel === "email"
             ? "Emails"
             : item.channel === "sms"
@@ -470,16 +491,23 @@ export default function CRM({
       setBusy(false);
     }
   }
-  function exportData() {
-    const blob = new Blob([JSON.stringify(ws, null, 2)], {
-        type: "application/json",
-      }),
-      url = URL.createObjectURL(blob),
-      a = document.createElement("a");
-    a.href = url;
-    a.download = `drive-max-crm-${today}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+  async function exportData() {
+    if (ws.member.role !== "owner") return;
+    try {
+      let blob: Blob;
+      if (demo) blob = new Blob([JSON.stringify(ws,null,2)],{type:"application/json"});
+      else {
+        const result = await fetch("/api/workspace/export", {method:"POST"});
+        if (!result.ok) throw Error("Export unavailable. Refresh and check your account access.");
+        blob = await result.blob();
+      }
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `drive-max-crm-${today}.json`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url),1000);
+    } catch (cause) { setError((cause as Error).message); }
   }
   function print(
     customer: Customer | null,
@@ -587,19 +615,7 @@ export default function CRM({
             <ArrowUpRight size={13} />
           </button>
           {!v.departed_at && (
-            <button
-              className="btn small end-visit"
-              disabled={busy}
-              onClick={() =>
-                run(
-                  { type: "check_out", id: v.id },
-                  "Visit ended. Customer marked left.",
-                )
-              }
-            >
-              <LogOut size={14} />
-              End visit
-            </button>
+            <VisitCheckout ws={ws} visit={v} busy={busy} run={run} />
           )}
         </div>
       </article>
@@ -615,7 +631,8 @@ export default function CRM({
             onClick={() => setMobileNav(false)}
           />
         )}
-        <aside className={`sidebar ${mobileNav ? "mobile-open" : ""}`}>
+        <aside id="workspace-sidebar" ref={sidebar} inert={smallScreen && !mobileNav} className={`sidebar ${mobileNav ? "mobile-open" : ""}`}>
+            {smallScreen && mobileNav && <button className="drawer-close" aria-label="Close menu" onClick={()=>setMobileNav(false)}><X size={19}/></button>}
           <div className="brand">
             <img src="/drive-max-logo.webp" alt="Drive Max Used Cars" />
             <span>DEALERSHIP WORKSPACE</span>
@@ -628,26 +645,16 @@ export default function CRM({
             </div>
             <ShieldCheck size={16} />
           </div>
-          <div className="nav-label">YOUR SALES DAY</div>
-          <nav aria-label="Main navigation">
-            {nav
-              .filter((n) => canAccessView(ws.member.role, n.name))
-              .map(({ name, icon: Icon }) => (
-                <button
-                  key={name}
-                  className={view === name ? "nav-item active" : "nav-item"}
-                  onClick={() => navigate(name)}
-                >
-                  <Icon size={19} />
-                  <span>{name}</span>
-                  {name === "Showroom" && active.length > 0 && (
-                    <b>{active.length}</b>
-                  )}
-                  {name === "Planner" && overdue.length > 0 && (
-                    <span className="nav-dot" />
-                  )}
-                </button>
-              ))}
+          <nav aria-label="Main navigation" className="grouped-navigation">
+            <button className={view==="Overview"?"nav-item active":"nav-item"} onClick={()=>navigate("Overview")}><LayoutDashboard size={18}/>Today</button>
+            {navGroups.map(group=>{
+              const items=group.items.filter(([name])=>canAccessView(ws.member.role,name));
+              return items.length ? <NavigationGroup key={group.name} label={group.name} active={items.some(([name])=>name===view)}>
+                {items.map(([name,Icon])=><button key={name} aria-current={view===name?"page":undefined} className={view===name?"nav-item active":"nav-item"} onClick={()=>navigate(name)}>
+                  <Icon size={17}/><span>{name}</span>{name==="Showroom" && active.length>0 && <b>{active.length}</b>}{name==="Planner" && overdue.length>0 && <span className="nav-dot"/>}
+                </button>)}
+              </NavigationGroup> : null;
+            })}
           </nav>
           <div className="sidebar-bottom">
             <div className="sidebar-note">
@@ -693,6 +700,7 @@ export default function CRM({
         <div className="workspace">
           <header className="topbar">
             <button
+              ref={menuButton} aria-expanded={mobileNav} aria-controls="workspace-sidebar"
               className="mobile-menu icon-btn"
               aria-label="Open navigation"
               onClick={() => setMobileNav(true)}
@@ -702,21 +710,10 @@ export default function CRM({
             <div className="breadcrumb">
               Workspace
               <ChevronRight size={13} />
-              <strong>{view === "Workspace" ? "Settings" : view}</strong>
+              <strong>{view === "Workspace" ? "Settings" : view === "Overview" ? "Today" : view}</strong>
             </div>
             <div className="topbar-actions">
-              <label className="global-search">
-                <Search size={16} />
-                <input
-                  aria-label="Search customers"
-                  placeholder="Search customers…"
-                  value={search}
-                  onChange={(e) => {
-                    setSearch(e.target.value);
-                    setView("Customers");
-                  }}
-                />
-              </label>
+              <WorkspaceSearch ws={ws} onSelect={openHit}/>
               <AttentionBell
                 feed={alerts.feed}
                 error={alerts.error}
@@ -772,7 +769,7 @@ export default function CRM({
                 </div>
                 <h1>
                   {view === "Overview"
-                    ? `Good to see you, ${ws.member.name}.`
+                    ? "Today"
                     : view === "Workspace"
                       ? "Settings"
                       : view}
@@ -781,9 +778,7 @@ export default function CRM({
                   {
                     {
                       Overview:
-                        "Your sales day, in focus. Let’s move a few opportunities forward.",
-                      "Work Today":
-                        "The customers, appointments and deals that need your attention next.",
+                        "Assigned work, customer replies and dealership deadlines.",
                       "Website activity":
                         "Vehicle interest, visitor journeys, and leads from your online showroom.",
                       "Customer gallery":
@@ -846,17 +841,9 @@ export default function CRM({
                       Quick quote
                     </button>
                   )}
-                {!quickQuoteOpen &&
-                  view !== "Workspace" &&
-                  view !== "Document Vault" &&
-                  view !== "Title Clerk" &&
-                  view !== "Management reports" &&
-                  view !== "F&I Products" &&
-                  view !== "Service" &&
-                  view !== "Payments" &&
-                  (view !== "Inventory" || canManage(ws.member.role)) && (
+                {!quickQuoteOpen && (view==="Customers" || view==="Showroom" || (view==="Inventory" && canManage(ws.member.role))) && (
                     <button
-                      className={view === "Desking" ? "btn" : "btn primary"}
+                      className="btn primary"
                       onClick={() => {
                         if (view === "Inventory") {
                           setInventoryEdit(null);
@@ -902,55 +889,9 @@ export default function CRM({
                 )}
               </div>
             )}
-            {view === "Work Today" && (
-              <>
-                <WorkToday
-                  ws={ws}
-                  onCustomer={openCustomer}
-                  onTask={setAttentionTask}
-                  onAppointment={setAppointmentDialog}
-                  onEmail={(customer, opportunity_id) =>
-                    setAttentionCompose({
-                      customer,
-                      compose: { channel: "email", opportunity_id },
-                    })
-                  }
-                />
-                {canManage(ws.member.role) &&
-                  (ws.service_orders ?? []).some(
-                    (o) => serviceOpen(o) && o.due_on && o.due_on <= today,
-                  ) && (
-                    <section className="panel service-attention">
-                      <div>
-                        <strong>Repairs and promises due</strong>
-                        <p>
-                          {
-                            (ws.service_orders ?? []).filter(
-                              (o) =>
-                                serviceOpen(o) && o.due_on && o.due_on <= today,
-                            ).length
-                          }{" "}
-                          open orders are due today or overdue.
-                        </p>
-                      </div>
-                      <button
-                        className="btn"
-                        onClick={() => navigate("Service")}
-                      >
-                        Open Service &amp; We Owe
-                      </button>
-                    </section>
-                  )}
-                <BuyerMatches
-                  ws={ws}
-                  run={run}
-                  busy={busy}
-                  onCustomer={openCustomer}
-                />
-              </>
-            )}
             {view === "Management reports" && canManage(ws.member.role) && (
               <ManagementReports
+                onScoreOpen={link=>{if("customer" in link) openCustomerId(link.customer,link.opportunity,link.tab); else navigate(link.view,link.id);}}
                 ws={ws}
                 run={run}
                 busy={busy}
@@ -958,8 +899,7 @@ export default function CRM({
                 onRefresh={refresh}
                 onOpen={(row) => {
                   if (row.service_id) {
-                    navigate("Service");
-                    setServiceId(row.service_id);
+                    navigate("Service",row.service_id);
                   } else if (row.customer_id) {
                     const c = ws.customers.find(
                       (c) => c.id === row.customer_id,
@@ -970,9 +910,7 @@ export default function CRM({
                       (v) => v.id === row.inventory_id,
                     );
                     if (v) {
-                      navigate("Inventory");
-                      setInventoryEdit(v);
-                      setModal("inventory");
+                      navigate("Inventory",v.id);
                     }
                   }
                 }}
@@ -998,7 +936,7 @@ export default function CRM({
               <SalesReports ws={ws} run={run} busy={busy} error={error} />
             )}
             {view === "Money owed" && canManage(ws.member.role) && (
-              <MoneyOwed
+              <MoneyOwed key={"money:"+routeVersion} initialOpportunityId={recordId}
                 ws={ws}
                 run={run}
                 busy={busy}
@@ -1018,7 +956,7 @@ export default function CRM({
                     sub={`${todayVisits.length} total visits today`}
                     icon={<DoorOpen />}
                     color="red"
-                    onClick={() => navigate("Showroom")}
+                    onClick={() => openDrill("showroom")}
                   />
                   <Stat
                     title="Follow-ups due"
@@ -1030,24 +968,15 @@ export default function CRM({
                     }
                     icon={<CalendarCheck />}
                     color="amber"
-                    onClick={() => navigate("Planner")}
+                    onClick={() => openDrill("tasks")}
                   />
                   <Stat
                     title="Active customers"
-                    value={
-                      ws.customers.filter((c) =>
-                        ws.opportunities.some(
-                          (o) => o.customer_id === c.id && opportunityOpen(o),
-                        ),
-                      ).length
-                    }
+                    value={openCustomers.length}
                     sub="Open opportunities in your book"
                     icon={<Users />}
                     color="blue"
-                    onClick={() => {
-                      navigate("Customers");
-                      setStage("active");
-                    }}
+                    onClick={() => openDrill("customers")}
                   />
                   <Stat
                     title="Sold this month"
@@ -1055,158 +984,45 @@ export default function CRM({
                     sub="Relationships worth celebrating"
                     icon={<CheckCircle2 />}
                     color="green"
-                    onClick={() => {
-                      navigate("Customers");
-                      setStage("sold");
-                    }}
+                    onClick={() => openDrill("sold")}
                   />
                 </div>
-                <div className="overview-columns">
-                  <div className="overview-column">
-                    <AttentionCenter
-                      feed={alerts.feed}
-                      error={alerts.error}
-                      busy={busy}
-                      onOpen={openAttention}
-                      onRefresh={alerts.reload}
-                      onReview={(item) => {
-                        if (item.kind !== "task" && item.kind !== "chat")
-                          void run(
-                            {
-                              type: "review_attention",
-                              kind: item.kind,
-                              id: item.id,
-                            },
-                            "Alert marked reviewed for you",
-                          );
-                      }}
-                    />
-                    <AppointmentOverview
-                      ws={ws}
-                      onSchedule={() => {
-                        setError("");
-                        setAppointmentDialog("new");
-                      }}
-                      onOpen={(a) => {
-                        setError("");
-                        setAppointmentDialog(a);
-                      }}
-                    />
-                    <div className="overview-work">
-                      <WorkToday
-                        ws={ws}
-                        compact
-                        onCustomer={openCustomer}
-                        onTask={setAttentionTask}
-                        onAppointment={setAppointmentDialog}
-                        onEmail={(customer, opportunity_id) =>
-                          setAttentionCompose({
-                            customer,
-                            compose: { channel: "email", opportunity_id },
-                          })
-                        }
-                      />
-                      <button
-                        className="text-btn work-open"
-                        onClick={() => navigate("Work Today")}
-                      >
-                        Open all of Work Today <ArrowRight size={14} />
-                      </button>
-                    </div>
-                  </div>
-                  <div className="overview-column">
-                    <section className="panel showroom-preview overview-floor">
-                      <SectionTitle
-                        title="On the floor"
-                        subtitle="A live view of the people in your showroom."
-                        action={
-                          <Go onClick={() => navigate("Showroom")}>
-                            Open showroom
-                          </Go>
-                        }
-                      />
-                      {active.length ? (
-                        <div className="visit-grid">
-                          {active.slice(0, 4).map(visitCard)}
-                        </div>
-                      ) : (
-                        <Empty
-                          title="Ready for your next visitor."
-                          body="Check a customer in from their profile when they arrive."
-                          action={
-                            <button
-                              className="btn small"
-                              onClick={() => navigate("Customers")}
-                            >
-                              Open customers
-                            </button>
-                          }
-                        />
-                      )}
-                    </section>
-                    {canManage(ws.member.role) && (
-                      <OverviewFunnel ws={ws} onCustomer={openCustomer} />
-                    )}
-                    <section className="panel overview-recent">
-                      <SectionTitle
-                        title="Recent activity"
-                        subtitle="The latest moments across your customer book."
-                      />
-                      <div className="recent-list">
-                        {ws.activities
-                          .slice()
-                          .sort((a, b) =>
-                            b.created_at.localeCompare(a.created_at),
-                          )
-                          .slice(0, 4)
-                          .map((a) => (
-                            <button
-                              key={a.id}
-                              onClick={() => {
-                                const c = findCustomer(a.customer_id);
-                                if (c) openCustomer(c);
-                              }}
-                            >
-                              <span className="activity-icon">
-                                {a.kind === "call" ? (
-                                  <Phone size={15} />
-                                ) : (
-                                  <StickyNote size={15} />
-                                )}
-                              </span>
-                              <div>
-                                <strong>
-                                  {findCustomer(a.customer_id)?.name}
-                                </strong>
-                                <p>{a.body}</p>
-                                <small>
-                                  {dateLabel(dayKey(a.created_at))} ·{" "}
-                                  {time(a.created_at)}
-                                </small>
-                              </div>
-                            </button>
-                          ))}
-                        {!ws.activities.length && (
-                          <p className="muted-copy">
-                            Your team’s activity will appear here as you work.
-                          </p>
-                        )}
-                      </div>
-                    </section>
-                  </div>
-                </div>
+                <WorkToday ws={ws} feed={alerts.feed} filter={todayFilter} scope={todayScope} onFilter={changeQueue}
+                   onCustomer={openCustomer} onAppointment={setAppointmentDialog} onTask={setAttentionTask} onAlert={openAttention} onRecord={navigate}
+                   onReview={item=>{if(item.kind!=="task"&&item.kind!=="chat") void run({type:"review_attention",kind:item.kind,id:item.id},"Alert reviewed");}}/>
+                {alerts.error && <p role="alert" className="form-error">{alerts.error} <button className="text-btn" onClick={alerts.reload}>Retry alerts</button></p>}
+                {!!alerts.feed.websiteIntake?.pending && <p role="status">{alerts.feed.websiteIntake.pending} website inquiries waiting to import.</p>}
+                {!!alerts.feed.websiteInventory?.pending && canManage(ws.member.role) && <button className="btn" onClick={()=>navigate("Inventory")}>{alerts.feed.websiteInventory.pending} listings waiting to sync</button>}
+                {!!alerts.feed.emailQueue?.pending && <p role="status">{alerts.feed.emailQueue.pending} emails queued for delivery.</p>}
+                <details className="today-extra"><summary>Appointments and buyer matches</summary>
+                  <AppointmentOverview ws={ws} onSchedule={()=>setAppointmentDialog("new")} onOpen={setAppointmentDialog}/>
+                  <BuyerMatches ws={ws} run={run} busy={busy} onCustomer={openCustomer}/>
+                </details>
+                {canManage(ws.member.role) && <details className="today-extra"><summary>Sales activity and conversion</summary><OverviewFunnel ws={ws} onCustomer={openCustomer}/></details>}
+                <details className="today-extra"><summary>Recent customer activity</summary><div className="recent-list">
+                  {ws.activities.length ? [...ws.activities].sort((a,b)=>b.created_at.localeCompare(a.created_at)).slice(0,4).map(a=>{
+                    const c=findCustomer(a.customer_id); return c && <button className="drill-row" key={a.id} onClick={()=>openCustomer(c,a.opportunity_id)}><strong>{c.name}</strong><span>{a.kind} · {dateLabel(dayKey(a.created_at))}</span></button>;
+                  }) : <p>No customer activity yet.</p>}
+                </div></details>
+                {["sold","customers","tasks","showroom"].includes(drill) && <Modal title={({sold:"Sold this month",customers:"Active customers",tasks:"Follow-ups due",showroom:"In the showroom"})[drill] ?? ""} onClose={()=>openDrill("")}>
+                  <div className="today-drill">
+                  {drill==="sold" && (soldMonth.length ? soldMonth.map(o=><button className="drill-row" key={o.id} onClick={()=>openCustomerId(o.customer_id,o.id,"Delivery")}><strong>{findCustomer(o.customer_id)?.name}</strong><span>{o.vehicle_interest || o.title} · {dateLabel(o.sold_on!)}</span></button>) : <p>No sales this month.</p>)}
+                  {drill==="customers" && (openCustomers.length ? openCustomers.map(c=><button className="drill-row" key={c.id} onClick={()=>openCustomer(c)}><strong>{c.name}</strong><span>{c.phone || c.email}</span></button>) : <p>No active customers.</p>)}
+                  {drill==="tasks" && (openTasks.some(t=>t.due_date<=today) ? openTasks.filter(t=>t.due_date<=today).map(t=><button className="drill-row" key={t.id} onClick={()=>setAttentionTask(t)}><strong>{t.title}</strong><span>{findCustomer(t.customer_id)?.name} · {dateLabel(t.due_date)}</span></button>) : <p>No follow-ups due.</p>)}
+                  {drill==="showroom" && (active.length ? active.map(visitCard) : <p>No visitors checked in.</p>)}
+                  </div></Modal>}
               </div>
             )}
             {view === "Customers" && (
               <CustomerSearch
                 ws={ws}
-                query={search}
+                query=""
                 initialStatus={stage}
                 onOpen={openCustomer}
               />
             )}
             {view === "Accounting" && canManage(ws.member.role) && (
-              <Accounting ws={ws} run={run} busy={busy} demo={demo} />
+              <Accounting onRefresh={refresh} ws={ws} run={run} busy={busy} demo={demo} />
             )}
             {view === "Payments" && <Payments ws={ws} demo={demo} />}
             {view === "Trade-ins" && canManage(ws.member.role) && (
@@ -1221,7 +1037,7 @@ export default function CRM({
               />
             )}
             {view === "Inventory" && (
-              <InventoryView
+              <InventoryView demo={demo} onSelectStock={id=>recordSelection("Inventory",id)} key={"stock:"+routeVersion} initialInventoryId={recordId} ws={ws} run={run} onOpenDeal={openCustomer}
                 canEdit={canManage(ws.member.role)}
                 showCosts={canDesk(ws.member.role)}
                 inventory={ws.inventory}
@@ -1372,9 +1188,7 @@ export default function CRM({
                   onComplete={(id) => {
                     setQuickQuoteOpen(false);
                     setPrintData(null);
-                    setSelectedOpp(null);
-                    setSelected(id);
-                    setProfileTab("Desking");
+                    openCustomerId(id,null,"Desking");
                     setNote("");
                   }}
                 />
@@ -1416,9 +1230,8 @@ export default function CRM({
                                         if (c) {
                                           openCustomer(
                                             c,
-                                            q.opportunity_id ?? null,
+                                            q.opportunity_id ?? null, "Desking",
                                           );
-                                          setProfileTab("Desking");
                                         }
                                       }}
                                     >
@@ -1467,7 +1280,7 @@ export default function CRM({
                 </section>
               )}
             {view === "Title Clerk" && (
-              <TitleClerk
+              <TitleClerk onSelectCase={id=>recordSelection("Title Clerk",id)} key={"titles:"+routeVersion} initialCaseId={recordId}
                 ws={ws}
                 demo={demo}
                 run={run}
@@ -1549,12 +1362,11 @@ export default function CRM({
               />
             )}
             {view === "Conversations" && (
-              <ConversationsInbox
+              <ConversationsInbox onChat={id=>navigate("Website chat",id)}
                 ws={ws}
-                query={search}
-                onOpen={(c, channel) => {
-                  openCustomer(c);
-                  setProfileTab(
+                query=""
+                onOpen={(c, channel, opportunityId) => {
+                  openCustomer(c,opportunityId??null,
                     channel === "facebook"
                       ? "Facebook"
                       : channel === "sms"
@@ -1616,15 +1428,13 @@ export default function CRM({
                       </dd>
                     </dl>
                   </section>
-                  <section className="panel">
+                  {ws.member.role === "owner" && <section className="panel">
                     <SectionTitle
-                      title="Your data stays yours"
-                      subtitle="Download a copy of your workspace whenever you need it."
+                      title="Workspace export"
+                      subtitle="Download records as JSON."
                     />
                     <p className="muted-copy">
-                      Download the records available to your account, including
-                      customers, inventory, appointments, tasks, conversations,
-                      deals and saved proposals.
+                      Includes customers, inventory, appointments, tasks, conversations, and deal history. Download original documents from the deal jacket or Document Vault.
                     </p>
                     <button className="btn" onClick={exportData}>
                       <Download size={16} />
@@ -1632,15 +1442,15 @@ export default function CRM({
                     </button>
                     <div className="security-line">
                       <ShieldCheck size={16} />
-                      Access follows your staff role
+                      Owner access · exports logged
                     </div>
                     <div className="security-line">
                       <Database size={16} />
                       {demo
                         ? "Sample data held only in this tab"
-                        : "Export includes saved records and deal history"}
+                        : "Original files and bank registers require separate backups"}
                     </div>
-                  </section>
+                  </section>}
                 </div>
                 <section className="panel">
                   <SectionTitle title="Workspace tools" />
@@ -1660,8 +1470,7 @@ export default function CRM({
                       <p>
                         Email templates, signatures and website lead
                         acknowledgments are available. Replies appear in
-                        customer activity and Needs attention. SMS remains
-                        available for drafts until its provider is connected.
+                        customer activity and Needs attention. {ws.sms_connection?.configured ? "Customer texting is configured. Send from the customer’s Texts tab." : "Customer texts can be saved as drafts while the number is being connected."}
                       </p>
                     </div>
                     <div>
@@ -1697,7 +1506,7 @@ export default function CRM({
       )}
       {customer && (
         <CustomerProfile
-          key={customer.id + ":" + profileNewOpportunity}
+          key={customer.id + ":" + profileNewOpportunity + ":" + profileVersion}
           initialNewOpportunity={profileNewOpportunity}
           ws={ws}
           customer={customer}
@@ -1705,7 +1514,8 @@ export default function CRM({
           busy={busy}
           error={error}
           run={run}
-          onClose={() => setSelected(null)}
+          onClose={closeCustomer}
+          onNavigate={(tab,id)=>profileRoute(customer.id,id,readProfileTab(tab,ws.member.role),true)}
           onRefresh={refresh}
           onOpenCustomer={openCustomer}
           onPrintQuote={(c, q) => print(c, q)}
@@ -1730,9 +1540,7 @@ export default function CRM({
             onOpenMatch={(id, newOpportunity) => {
               setModal(null);
               setEdit(null);
-              setSelected(id);
-              setSelectedOpp(null);
-              setProfileTab("Activity");
+              openCustomerId(id);
               setProfileNewOpportunity(newOpportunity);
               setError("");
             }}
@@ -1755,10 +1563,7 @@ export default function CRM({
               setModal(null);
               setEdit(null);
               if (!edit) {
-                setProfileNewOpportunity(false);
-                setSelected(id);
-                setSelectedOpp(null);
-                setProfileTab("Activity");
+                openCustomerId(id);
                 setNote("");
               }
             }}
@@ -2076,46 +1881,14 @@ export default function CRM({
           </form>
         </Modal>
       )}
-      {modal === "sold" && customer && (
-        <Modal
-          title="A new set of keys."
-          subtitle={`Mark ${customer.name} as sold?`}
-          onClose={() => setModal(null)}
-        >
-          <div className="modal-form">
-            <p>
-              This records today’s sale, closes unsold follow-up tasks, and adds
-              2-day, 7-day, 30-day, and purchase anniversary reminders.
-            </p>
-            <p className="fine-print">
-              Their showroom visit stays open until you select End visit. A
-              linked CRM inventory vehicle will be marked sold.
-            </p>
-            {error && <p className="form-error">{error}</p>}
-            <button
-              className="btn primary"
-              disabled={busy}
-              onClick={async () => {
-                if (
-                  (
-                    await run(
-                      { type: "mark_sold", customer_id: customer.id },
-                      "Sold! Follow-up is planned.",
-                    )
-                  ).ok
-                )
-                  setModal(null);
-              }}
-            >
-              <CheckCircle2 size={16} />
-              Confirm sale
-            </button>
-          </div>
-        </Modal>
-      )}
       {printData && <PrintSheet data={printData} dealership={ws.org.name} />}
     </>
   );
+}
+function NavigationGroup({label,active,children}:{label:string;active:boolean;children:React.ReactNode}) {
+  const [open,setOpen]=useState(active);
+  useEffect(()=>{if(active)setOpen(true);},[active]);
+  return <section className="navigation-group"><button className="group-toggle" aria-expanded={open} onClick={()=>setOpen(!open)}>{label}<ChevronRight size={15}/></button>{open && <div>{children}</div>}</section>;
 }
 function Stat({
   title,

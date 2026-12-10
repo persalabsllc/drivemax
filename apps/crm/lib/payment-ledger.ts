@@ -63,6 +63,8 @@ async function reserve(s: Actor, command: Extract<PaymentCommand, {action:"creat
   const message = result.error.message;
   if (message.includes("payment_employee_denied"))
     throw new PaymentRequestError("Use the employee ID for your signed-in account.", 403);
+  if (message.includes("payment_deal_mismatch"))
+    throw new PaymentRequestError("Choose the assigned deal and its matching stock number.", 400);
   if (message.includes("payment_inventory_missing"))
     throw new PaymentRequestError("That stock number is no longer available. Refresh inventory.", 400);
   if (message.includes("payment_retry_conflict"))

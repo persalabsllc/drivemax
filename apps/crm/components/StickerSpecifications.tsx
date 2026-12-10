@@ -18,7 +18,7 @@ export default function StickerSpecifications({
   onChange,
   onBusy,
 }: {
-  vehicle: InventoryVehicle;
+  vehicle: Pick<InventoryVehicle, "vin" | "make" | "model" | "year">;
   specs: StickerSpecs;
   onChange: (update: (current: StickerSpecs) => StickerSpecs) => void;
   onBusy: (busy: boolean) => void;
@@ -111,7 +111,11 @@ export default function StickerSpecifications({
 
   const changeEconomy = (
     key:
-      "cityMpg" | "highwayMpg" | "combinedMpg" | "economyUnit" | "economyFuel",
+      | "cityMpg"
+      | "highwayMpg"
+      | "combinedMpg"
+      | "economyUnit"
+      | "economyFuel",
     value: string,
   ) => {
     onChange((current) => ({

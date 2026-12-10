@@ -62,11 +62,40 @@ export function CustomerSearch({
       active = false;
     };
   }, [filters.radius, points]);
-  useEffect(() => setPage(0), [query]);
+  useEffect(() => {
+    function restore() {
+      const saved = window.history.state?.crmCustomerSearch;
+      if (saved?.filters && typeof saved.filters === "object") {
+        setFilters({ ...defaults, ...saved.filters });
+        setPage(
+          Number.isInteger(saved.page) && saved.page >= 0 ? saved.page : 0,
+        );
+      }
+    }
+    restore();
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, []);
+  function remember(next: SearchFilters, nextPage: number) {
+    window.history.replaceState(
+      {
+        crmCustomerSearch: { filters: next, page: nextPage },
+        crmProfileEntry: window.history.state?.crmProfileEntry,
+      },
+      "",
+      window.location.href,
+    );
+  }
+  function changePage(next: number) {
+    setPage(next);
+    remember(filters, next);
+  }
   const change = (p: Partial<SearchFilters>) => {
+    const next = { ...filters, ...p };
     setGeoError("");
-    setFilters((f) => ({ ...f, ...p }));
+    setFilters(next);
     setPage(0);
+    remember(next, 0);
   };
   const invalid =
     f.from && f.to && f.from > f.to
@@ -100,8 +129,7 @@ export function CustomerSearch({
         <button
           className="btn small"
           onClick={() => {
-            setFilters(defaults);
-            setPage(0);
+            change(defaults);
           }}
         >
           Reset filters
@@ -327,7 +355,7 @@ export function CustomerSearch({
           <button
             className="btn small"
             disabled={!current}
-            onClick={() => setPage(current - 1)}
+            onClick={() => changePage(current - 1)}
           >
             Previous
           </button>
@@ -337,7 +365,7 @@ export function CustomerSearch({
           <button
             className="btn small"
             disabled={current + 1 >= pageCount}
-            onClick={() => setPage(current + 1)}
+            onClick={() => changePage(current + 1)}
           >
             Next
           </button>

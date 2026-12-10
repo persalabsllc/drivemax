@@ -134,7 +134,7 @@ export async function buildInventoryPrintPdf(
   const [logoBytes, guideBytes] = await Promise.all([
     options.sticker ? load("/print-materials/drive-max-logo.png") : undefined,
     options.buyersGuide
-      ? load("/print-materials/ftc-buyers-guide-en.pdf")
+      ? load(`/print-materials/ftc-buyers-guide-${options.guideLanguage}.pdf`)
       : undefined,
   ]);
   let pdf = await PDFDocument.create();
@@ -577,6 +577,7 @@ export async function buildInventoryPrintPdf(
   }
 
   if (options.buyersGuide && guideBytes) {
+    const es = options.guideLanguage === "es";
     const source = await PDFDocument.load(guideBytes);
     const [front, back] = await pdf.copyPages(source, [
       options.warranty === "implied" ? 1 : 0,
@@ -601,14 +602,19 @@ export async function buildInventoryPrintPdf(
     put(front, String(vehicle.year), 294.5, 132, 45, 16, 11, "Vehicle year");
     put(front, vehicle.vin, 355, 133, 177, 16, 10, "Vehicle VIN", 9);
     if (options.warranty === "dealer") {
-      check(front, 81, 246, 22);
-      check(front, 94.8, options.warrantyType === "limited" ? 296 : 278, 8);
+      check(front, 81, es ? 274 : 246, 22);
+      check(
+        front,
+        94.8,
+        options.warrantyType === "limited" ? (es ? 324 : 296) : es ? 306 : 278,
+        8,
+      );
       if (options.warrantyType === "limited") {
         put(
           front,
           String(options.labor),
-          277,
-          293,
+          es ? 312 : 277,
+          es ? 322 : 293,
           20,
           10,
           8,
@@ -618,8 +624,8 @@ export async function buildInventoryPrintPdf(
         put(
           front,
           String(options.parts),
-          365.3,
-          293,
+          es ? 444 : 365.3,
+          es ? 322 : 293,
           20,
           10,
           8,
@@ -627,12 +633,22 @@ export async function buildInventoryPrintPdf(
           7,
         );
       }
-      put(front, options.systems, 81, 367, 217, 64, 9, "Covered systems", 8);
       put(
         front,
-        options.duration,
+        es ? options.systemsEs : options.systems,
+        81,
+        es ? 396 : 367,
+        217,
+        es ? 51 : 64,
+        9,
+        "Covered systems",
+        7,
+      );
+      put(
+        front,
+        es ? options.durationEs : options.duration,
         312.7,
-        367,
+        es ? 396 : 367,
         218,
         64,
         10,
@@ -640,10 +656,10 @@ export async function buildInventoryPrintPdf(
         9,
       );
     } else check(front, 81, 196, 22);
-    if (options.manufacturerWarranty) check(front, 81, 463.2, 8);
-    if (options.manufacturerUsedWarranty) check(front, 81, 486.8, 8);
-    if (options.otherUsedWarranty) check(front, 81, 503.3, 8);
-    if (options.serviceContract) check(front, 81, 553, 8);
+    if (options.manufacturerWarranty) check(front, 81, es ? 475 : 463.2, 8);
+    if (options.manufacturerUsedWarranty) check(front, 81, es ? 495 : 486.8, 8);
+    if (options.otherUsedWarranty) check(front, 81, es ? 509 : 503.3, 8);
+    if (options.serviceContract) check(front, 81, es ? 552 : 553, 8);
     put(back, options.dealerName, 81, 559, 450, 13, 10, "Dealer name", 9);
     put(back, options.address, 81, 584, 450, 13, 10, "Dealer address", 9);
     put(back, options.phone, 81, 609, 215, 13, 10, "Dealer phone", 9);

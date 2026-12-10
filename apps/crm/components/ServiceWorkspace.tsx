@@ -1,4 +1,5 @@
 "use client";
+import { postedServiceCost } from "../lib/stock-workflow";
 import { useState } from "react";
 import {
   Plus,
@@ -863,14 +864,7 @@ function ServiceDetail({
       .filter((e) => e.subject_id === o.id)
       .sort((a, b) => b.created_at.localeCompare(a.created_at));
   const v = ws.inventory.find((v) => v.id === o.inventory_id),
-    completedRecon = (ws.service_orders ?? [])
-      .filter(
-        (r) =>
-          r.inventory_id === o.inventory_id &&
-          r.kind === "reconditioning" &&
-          r.status === "completed",
-      )
-      .reduce((n, r) => n + (serviceTotals(r).actual ?? 0), 0);
+    postedCost = postedServiceCost(ws.stock_entries ?? [], o.id);
   async function submit(p: Command) {
     const result = await run(p, "Service order updated");
     if (result.ok) {
@@ -1064,15 +1058,22 @@ function ServiceDetail({
         v &&
         ["in_stock", "pending"].includes(v.status) && (
           <section className="management-inset">
-            <h3>Inventory recon total</h3>
+            <h3>Stock cost ledger</h3>
             <p>
-              Inventory currently records {fullMoney(v.recon)}. Completed recon
-              orders for this vehicle total {fullMoney(completedRecon)}. Review
-              other costs before replacing the inventory total.
+              {postedCost
+                ? "Recorded on this stock card."
+                : "Review whether this invoice was included in the previous recon balance before posting."}{" "}
+              Posted stock recon {fullMoney(v.recon)}.
             </p>
-            <button className="btn" onClick={() => setAction("recon")}>
-              Review & apply recon total
-            </button>
+            {!postedCost && (
+              <button
+                className="btn"
+                disabled={!totals.actual || busy}
+                onClick={() => setAction("recon")}
+              >
+                Post this repair order
+              </button>
+            )}
           </section>
         )}
       {o.kind === "customer_pay" && o.status === "completed" && (
@@ -1156,7 +1157,7 @@ function ServiceDetail({
                 : action === "status"
                   ? "Update work progress"
                   : action === "recon"
-                    ? "Review inventory recon total"
+                    ? "Post completed repair order"
                     : "Record payment received"
           }
           onClose={() => {
@@ -1198,11 +1199,15 @@ function ServiceDetail({
                 });
               else if (action === "recon" && v)
                 await submit({
-                  type: "apply_service_recon",
+                  type: "post_stock_cost",
                   request_id: crypto.randomUUID(),
                   inventory_id: v.id,
-                  expected_updated_at: v.updated_at,
-                  other_costs: Number(f.get("other")),
+                  amount: totals.actual ?? 0,
+                  description: o.concern.slice(0, 250),
+                  vendor: o.vendor,
+                  reference: "RO #" + o.order_number,
+                  order_id: o.id,
+                  file_id: null,
                 });
               else
                 await submit({
@@ -1333,25 +1338,10 @@ function ServiceDetail({
             {action === "recon" ? (
               <>
                 <p>
-                  Completed recon orders:{" "}
-                  <strong>{fullMoney(completedRecon)}</strong>
-                </p>
-                <p>Current inventory recon: {fullMoney(v?.recon ?? 0)}</p>
-                <label>
-                  Other recon costs not included in these orders
-                  <input
-                    name="other"
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    required
-                    defaultValue={Math.max(0, (v?.recon ?? 0) - completedRecon)}
-                  />
-                </label>
-                <p className="work-note">
-                  The new inventory total will be completed repair-order costs
-                  plus this amount. Review any costs already included in
-                  Inventory Preparation to avoid counting them twice.
+                  Post completed RO #{o.order_number} for{" "}
+                  <strong>{fullMoney(totals.actual ?? 0)}</strong> to stock{" "}
+                  {v?.stock_number}. The existing balance is{" "}
+                  {fullMoney(v?.recon ?? 0)}.
                 </p>
               </>
             ) : (

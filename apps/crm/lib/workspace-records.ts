@@ -50,6 +50,9 @@ export const workspaceTables = [
   "inventory_prep",
   "sales_events",
   "deal_files",
+  "stock_readiness",
+  "stock_entries",
+  "match_results",
   "appraisals",
   "facebook_messages",
   "title_cases",
@@ -61,10 +64,20 @@ export type WorkspaceRecords = Pick<
   Workspace,
   (typeof workspaceTables)[number]
 >;
+export function readWorkspaceRecords(
+  d: SupabaseClient,
+  s: WorkspaceScope,
+  tables: readonly (keyof WorkspaceRecords)[],
+): Promise<Partial<WorkspaceRecords>>;
+export function readWorkspaceRecords(
+  d: SupabaseClient,
+  s: WorkspaceScope,
+): Promise<WorkspaceRecords>;
 export async function readWorkspaceRecords(
   d: SupabaseClient,
   s: WorkspaceScope,
-): Promise<WorkspaceRecords> {
+  tables: readonly (keyof WorkspaceRecords)[] = workspaceTables,
+): Promise<Partial<WorkspaceRecords>> {
   // Pages are fetched fully in batches; never silently truncate the customer book.
   async function all(table: string) {
     if (!canReadWorkspaceTable(s.role, table)) return [];
@@ -108,18 +121,47 @@ export async function readWorkspaceRecords(
     }
     return rows;
   }
-  const rows = await Promise.all(workspaceTables.map(all));
+  const dependencies = new Set(tables);
+  if (tables.includes("buyer_preferences") || tables.includes("match_results"))
+    dependencies.add("customers");
+  if (
+    !canDesk(s.role) &&
+    tables.some((t) =>
+      [
+        "title_cases",
+        "title_events",
+        "title_documents",
+        "temp_tags",
+        "deal_files",
+      ].includes(t),
+    )
+  ) {
+    dependencies.add("opportunities");
+    dependencies.add("title_cases");
+  }
+  const reads = [...dependencies];
+  const rows = await Promise.all(reads.map(all));
   const records = Object.fromEntries(
-    workspaceTables.map((t, i) => [t, rows[i]]),
+    reads.map((t, i) => [t, rows[i]]),
   ) as WorkspaceRecords;
-  const customerIds = new Set(records.customers.map((c) => c.id));
+  const customerIds = new Set((records.customers ?? []).map((c) => c.id));
   records.buyer_preferences = records.buyer_preferences?.filter((p) =>
     customerIds.has(p.id),
   );
+  if (!canManage(s.role)) {
+    const own = new Set(
+      (records.customers ?? [])
+        .filter((c) => c.assigned_to === s.staff_id)
+        .map((c) => c.id),
+    );
+    records.match_results = records.match_results?.filter((r) =>
+      own.has(r.customer_id),
+    );
+  }
   // File names and metadata follow the same scope as the private download route.
   if (!canDesk(s.role)) {
     const assigned = new Set(
-      records.opportunities
+      (records.opportunities ?? [])
         .filter((o) => o.assigned_to === s.staff_id)
         .map((o) => o.id),
     );
@@ -138,5 +180,6 @@ export async function readWorkspaceRecords(
       (f) => f.opportunity_id && assigned.has(f.opportunity_id),
     );
   }
-  return restrictRecords(records, s.role, s.staff_id);
+  const safe = restrictRecords(records, s.role, s.staff_id);
+  return Object.fromEntries(tables.map((t) => [t, safe[t]]));
 }

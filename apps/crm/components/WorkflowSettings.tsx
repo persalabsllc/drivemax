@@ -7,6 +7,7 @@ import {
   ruleSchema,
   type WorkflowRule,
 } from "../lib/workflows";
+import { StaffedHours } from "./StaffedHours";
 import { Modal, Empty, SectionTitle } from "./ui";
 type Run = (
   p: Command,
@@ -56,10 +57,9 @@ export function WorkflowSettings({
       </div>
       <p className="work-note">
         Email is active for future events. Lead follow-up stops when a customer
-        replies, an appointment is arranged, or the deal closes. Quiet hours are
-        6 PM–9 AM Eastern for steps with business hours enabled. Text delivery
-        is inactive.
+        replies, an appointment is arranged, or the deal closes. Steps marked business hours follow the staffed schedule below. Appointment confirmations can run outside these hours.
       </p>
+      <StaffedHours ws={ws} demo={demo}/>
       <p className="subtext">
         {demo
           ? "Demo only. No messages are sent."
@@ -203,7 +203,7 @@ function RuleEditor({
             >
               <option value="email">Send email</option>
               <option value="task">Create staff task</option>
-              <option disabled>Text · not connected</option>
+              <option disabled>Text · individual messages only</option>
             </select>
           </label>
           <label>
@@ -348,7 +348,7 @@ export function CustomerWorkflows({
       <p className="subtext">
         {paused
           ? "Paused. Canceled emails will not be resent."
-          : "Email steps follow the customer's activity. Text delivery is inactive."}
+          : "Email steps follow the customer’s activity. Staff can prepare personal texts in the customer thread."}
       </p>
       <div className="workflow-job-list">
         {jobs.slice(-30).map((j) => (

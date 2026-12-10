@@ -147,7 +147,7 @@ export function InventoryPreparation({
     </section>
   );
 }
-function PrepEditor({
+export function PrepEditor({
   ws,
   vehicle,
   saved,
@@ -163,7 +163,6 @@ function PrepEditor({
   close: () => void;
 }) {
   const [draft, setDraft] = useState(() => saved ?? emptyPrep),
-    [sync, setSync] = useState(false),
     [error, setError] = useState("");
   const patch = (p: Partial<typeof draft>) => setDraft({ ...draft, ...p });
   return (
@@ -369,18 +368,9 @@ function PrepEditor({
           </strong>{" "}
           · Current inventory recon: {money(vehicle.recon)}
         </p>
-        <label className="check-line">
-          <input
-            type="checkbox"
-            checked={sync}
-            onChange={(e) => setSync(e.target.checked)}
-          />
-          Replace inventory recon total with the itemized total when saving
-        </label>
         <p className="work-note">
-          This replaces the existing recon amount; it does not add the same
-          costs twice. Closed sale accounting stays unchanged. Publishing to the
-          website is still managed in Control Room.
+          Preparation items are estimates. Post actual vendor invoices and
+          completed repair orders in the stock workspace.
         </p>
         {error && <p className="error-notice">{error}</p>}
         <button
@@ -398,7 +388,7 @@ function PrepEditor({
                 id: vehicle.id,
                 revision: saved?.revision ?? 0,
                 prep: p.data,
-                sync_recon: sync,
+                sync_recon: false,
               },
               "Vehicle preparation saved",
             );

@@ -19,6 +19,14 @@ export function customerQuoteLines(q: Quote, c: Customer): [string, string][] {
     ["Vehicle price", money(v.price)],
     ["Accessories / add-ons", money(v.addOns || 0)],
     ["Doc fee", money(v.docFee)],
+    ...(v.customerPresentation === 2
+      ? [
+          ["Optional coverage total", money(productsTotal(v))] as [
+            string,
+            string,
+          ],
+        ]
+      : []),
     ...(v.showProtectionProducts === false
       ? []
       : (v.products?.map(
@@ -27,9 +35,9 @@ export function customerQuoteLines(q: Quote, c: Customer): [string, string][] {
               fiProductName(p),
               `${money(p.price)} | ${p.term_months} months / ${p.mileage_limit.toLocaleString()} miles | Deductible ${money(p.deductible)}`,
             ] as [string, string],
-        ) ?? [
+        ) ?? (v.customerPresentation === 2 ? [] : [
           ["Protection products", money(productsTotal(v))] as [string, string],
-        ])),
+        ]))),
     ["Estimated tax", money(m.tax + (v.otherTaxes || 0))],
     ["Title / registration", money(v.titleFee)],
     ["Trade allowance", money(v.tradeAllowance)],
@@ -43,7 +51,7 @@ export function customerQuoteLines(q: Quote, c: Customer): [string, string][] {
           ["Estimated payment", `${money(m.payment)} / month`],
           [
             "Financing",
-            `${v.months} months${v.showAPR !== false ? ` at ${v.apr}% APR` : ""}`,
+            `${v.months} months${v.customerPresentation === 2 || v.showAPR !== false ? ` at ${v.apr}% APR` : ""}`,
           ],
           [
             "First payment",

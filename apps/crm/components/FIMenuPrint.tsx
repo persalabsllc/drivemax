@@ -135,7 +135,8 @@ export function FIMenuPrint({
       {finance && (
         <p className="fi-print-terms">
           {quote.values.months} months ·{" "}
-          {quote.values.showAPR !== false && <>{quote.values.apr}% APR · </>}
+          {(quote.values.customerPresentation === 2 ||
+            quote.values.showAPR !== false) && <>{quote.values.apr}% APR · </>}
           First payment in {quote.values.daysToFirstPayment ?? 30} days. The
           same financing terms apply to every option below.
         </p>

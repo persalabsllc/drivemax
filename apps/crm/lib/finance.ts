@@ -30,10 +30,12 @@ export type FinanceValues = {
   mode?: "cash" | "finance";
   taxMode?: "auto" | "manual";
   taxReason?: string;
+  reviewedTaxBasis?: string;
   addOns?: number;
   serviceContract?: number;
   otherTaxes?: number;
   daysToFirstPayment?: number;
+  customerPresentation?: 2;
   showAPR?: boolean;
   showProtectionProducts?: boolean;
   financeOptions?: FinanceOption[];

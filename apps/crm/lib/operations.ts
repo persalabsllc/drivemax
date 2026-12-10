@@ -219,6 +219,7 @@ export const tradeIntakeSchema = z
       });
   });
 export type Message = {
+  sent_at?: string | null;
   id: string;
   org_id: string;
   customer_id: string;
@@ -604,7 +605,7 @@ export const taskChannel = (t: Task): "call" | "email" | "sms" | "task" =>
       : "call");
 export function quoteMessage(q: Quote, c: Customer) {
   const m = calculateQuote(q.values);
-  return `Hi ${c.person?.first_name || c.name.split(" ")[0]}, here is your Drive Max quote for ${q.vehicle}.\n\nVehicle price: $${q.values.price.toFixed(2)}\nDoc fee: $${q.values.docFee.toFixed(2)}${q.values.showProtectionProducts !== false ? `\nProtection products: $${productsTotal(q.values).toFixed(2)}` : ""}\nEstimated total: $${m.total.toFixed(2)}\nDown payment: $${q.values.downPayment.toFixed(2)}\nEstimated balance: $${m.balance.toFixed(2)}${q.values.mode === "cash" ? "" : `\nEstimated payment: $${m.payment.toFixed(2)} for ${q.values.months} months${q.values.showAPR !== false ? ` at ${q.values.apr}% APR` : ""}.`}\n\nEstimate only, subject to lender approval and final paperwork.`;
+  return `Hi ${c.person?.first_name || c.name.split(" ")[0]}, here is your Drive Max quote for ${q.vehicle}.\n\nVehicle price: $${q.values.price.toFixed(2)}\nDoc fee: $${q.values.docFee.toFixed(2)}${q.values.customerPresentation === 2 || q.values.showProtectionProducts !== false ? `\nProtection products: $${productsTotal(q.values).toFixed(2)}` : ""}\nEstimated total: $${m.total.toFixed(2)}\nDown payment: $${q.values.downPayment.toFixed(2)}\nEstimated balance: $${m.balance.toFixed(2)}${q.values.mode === "cash" ? "" : `\nEstimated payment: $${m.payment.toFixed(2)} for ${q.values.months} months${q.values.customerPresentation === 2 || q.values.showAPR !== false ? ` at ${q.values.apr}% APR` : ""}.`}\n\nEstimate only, subject to lender approval and final paperwork.`;
 }
 export function csvText(rows: unknown[][]) {
   return rows

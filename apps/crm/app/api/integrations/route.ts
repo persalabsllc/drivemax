@@ -1,3 +1,4 @@
+import { smsConnection } from "../../../lib/telnyx";
 import { db, session } from "../../../lib/server";
 import { canManage } from "../../../lib/model";
 export const dynamic = "force-dynamic";
@@ -13,6 +14,6 @@ export async function GET() {
       .eq("org_id",s.org_id).eq("page_id",process.env.FACEBOOK_PAGE_ID!).order("created_at",{ascending:false}).limit(1).maybeSingle() : null;
     if (latest?.error) throw Error("Status unavailable");
     return Response.json({facebook:{configured,last_received_at:latest?.data?.created_at ?? null},
-      sms:{provider:"Telnyx",connected:false}}, {headers:{"Cache-Control":"private, no-store"}});
+      sms:{provider:"Telnyx",connected:smsConnection(s.org_id).configured}}, {headers:{"Cache-Control":"private, no-store"}});
   } catch { return Response.json({error:"Connection status is temporarily unavailable."},{status:503}); }
 }

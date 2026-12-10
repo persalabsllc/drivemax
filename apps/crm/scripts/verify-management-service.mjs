@@ -294,21 +294,37 @@ export async function verifyManagementService(client) {
       Number(before.recon) === 75,
       "repair costs do not silently overwrite inventory",
     );
-    const apply = {
-      type: "apply_service_recon",
-      request_id: randomUUID(),
-      inventory_id: iid,
-      expected_updated_at: before.stamp,
-      other_costs: 25,
-    };
+    const ledgerReady = (
+      await one(
+        "select to_regclass('public.dmcrm_stock_entries') is not null as enabled",
+      )
+    ).enabled;
+    const apply = ledgerReady
+      ? {
+          type: "post_stock_cost",
+          request_id: randomUUID(),
+          inventory_id: iid,
+          order_id: reconId,
+          file_id: null,
+          amount: 90,
+          description: "Verification recon order",
+          reference: "Test RO",
+        }
+      : {
+          type: "apply_service_recon",
+          request_id: randomUUID(),
+          inventory_id: iid,
+          expected_updated_at: before.stamp,
+          other_costs: 25,
+        };
     await cmd(apply);
     await cmd(apply);
     check(
       Number(
         (await one("select recon from dmcrm_inventory where id=$1", [iid]))
           .recon,
-      ) === 115,
-      "recon replaces rather than double counts",
+      ) === (ledgerReady ? 165 : 115),
+      "recon is posted once and preserves opening costs",
     );
     await client.query("update dmcrm_inventory set status='sold' where id=$1", [
       iid,

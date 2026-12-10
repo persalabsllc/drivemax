@@ -18,6 +18,8 @@ import {
   canManage,
 } from "../lib/model";
 import { type Message, taskChannel, quoteMessage } from "../lib/operations";
+import { callNote, callOutcomes, type CallOutcome } from "../lib/contact-outcomes";
+import { TextPermission } from "./TextPermission";
 import { Modal } from "./ui";
 export type RunCommand = (
   c: Command,
@@ -76,6 +78,7 @@ export function MessageComposer({
           ? quoteMessage(quote, customer)
           : ""),
   );
+  const [smsState,setSmsState]=useState("");
   const [error, setError] = useState(""),
     [templateId, setTemplateId] = useState(""),
     [sending, setSending] = useState(false),
@@ -84,8 +87,8 @@ export function MessageComposer({
   const stored = ws.messages?.find((m) => m.id === id),
     revision = stored?.revision ?? draft?.revision ?? 0;
   const connected =
-    channel === "email" && ws.email_connection?.connected === true;
-  const blocked = channel === "email" && customer.email_opt_out;
+    channel === "email" ? ws.email_connection?.connected === true : ws.sms_connection?.configured === true;
+  const blocked = channel === "email" ? customer.email_opt_out : !["allowed","reply"].includes(smsState);
   const opportunityId =
     compose.opportunity_id ??
     quote?.opportunity_id ??
@@ -126,7 +129,7 @@ export function MessageComposer({
           subject,
           body,
         },
-        send ? "Email draft saved" : "Draft saved · nothing has been sent",
+        send ? "Message draft saved" : "Draft saved · nothing has been sent",
       );
       if (!result.ok)
         throw Error(
@@ -136,7 +139,7 @@ export function MessageComposer({
         onClose();
         return;
       }
-      const response = await fetch("/api/messages/send", {
+      const response = await fetch(channel==="sms"?"/api/messages/sms":"/api/messages/send", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -147,7 +150,7 @@ export function MessageComposer({
       const data = await response.json();
       if (!response.ok)
         throw Error(
-          data.error || "Email could not be queued. Your draft is saved.",
+          data.error || "This message could not be queued. Check its delivery status.",
         );
       setResultStatus(data.status);
       await onRefresh?.();
@@ -175,11 +178,11 @@ export function MessageComposer({
         <div className="modal-form email-send-result">
           <h3>
             {resultStatus === "queued"
-              ? "Email queued for delivery"
-              : "Email already sent"}
+              ? "Message queued for delivery"
+              : "Message already sent"}
           </h3>
           <p>
-            The message is in this customer's email thread and activity. Its
+            The message is in this customer's conversation and activity. Its
             delivery status will update there.
           </p>
           <button className="btn primary" onClick={onClose}>
@@ -203,7 +206,7 @@ export function MessageComposer({
           >
             {connected ? (
               <>
-                Sending from {ws.email_connection?.sender}. Customer replies
+                Sending from {channel==="sms"?ws.sms_connection?.sender:ws.email_connection?.sender}. Customer replies
                 return to this profile.
               </>
             ) : (
@@ -216,7 +219,8 @@ export function MessageComposer({
               </>
             )}
           </div>
-          {blocked && (
+          {channel==="sms" && connected && <TextPermission customer={customer} onState={setSmsState}/>}
+          {channel==="email" && blocked && (
             <p className="form-error">
               Email is stopped at this customer's request. You can still prepare
               a draft.
@@ -385,15 +389,15 @@ export function MessageComposer({
               disabled={busy || sending || !connected || !!blocked}
               title={
                 connected
-                  ? "Send this email to the customer"
-                  : "Connect email to enable sending"
+                  ? "Send this message to the customer"
+                  : "Connect the channel to enable sending"
               }
             >
               <Send size={15} />
               {sending
                 ? "Preparing…"
                 : connected
-                  ? "Send email"
+                  ? channel==="sms"?"Send text":"Send email"
                   : "Send · not connected"}
             </button>
           </div>
@@ -476,6 +480,7 @@ export function Communications({
           Compose {channel === "sms" ? "text" : "email"}
         </button>
       </div>
+      {channel === "sms" && ws.sms_connection && <TextPermission customer={customer} />}
       {channel === "email" && (
         <div className="email-preference">
           <span>
@@ -737,6 +742,7 @@ export function TaskAction({
 }) {
   const [channel, setChannel] = useState(taskChannel(task)),
     [notes, setNotes] = useState(""),
+    [outcome, setOutcome] = useState<CallOutcome>("Connected"),
     [error, setError] = useState("");
   const live = ws.tasks.find((t) => t.id === task.id) ?? task;
   return (
@@ -775,7 +781,8 @@ export function TaskAction({
                 : "Add a phone number first"}
             </a>
             <label>
-              Call outcome / notes
+              Call outcome<select value={outcome} onChange={e => setOutcome(e.target.value as CallOutcome)}>{callOutcomes.map(x=><option key={x}>{x}</option>)}</select>
+              Notes
               <textarea
                 rows={4}
                 value={notes}
@@ -793,7 +800,7 @@ export function TaskAction({
                     customer_id: customer.id,
                     opportunity_id: task.opportunity_id ?? null,
                     kind: "call",
-                    body: notes,
+                    body: callNote(outcome, notes),
                   },
                   "Call outcome logged",
                 );

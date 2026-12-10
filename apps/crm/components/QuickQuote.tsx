@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ArrowLeft, RotateCcw } from "lucide-react";
 import type {
   Command,
@@ -39,6 +39,7 @@ export function QuickQuote({
     >,
   ) => Promise<{ ok: boolean; id?: string }>;
 }) {
+  const clearDraft = useRef<(() => Promise<boolean>) | null>(null);
   const [conversion, setConversion] = useState<QuickQuoteInput | null>(null);
   const [id, setId] = useState(() => crypto.randomUUID());
   const [revision, setRevision] = useState(0);
@@ -52,7 +53,12 @@ export function QuickQuote({
         <button
           className="btn small"
           disabled={busy}
-          onClick={() => {
+          onClick={async () => {
+            if (
+              !window.confirm("Discard this working estimate and start over?")
+            )
+              return;
+            if (!(await clearDraft.current?.())) return;
             setRevision(revision + 1);
             setId(crypto.randomUUID());
             onClearError();
@@ -64,6 +70,9 @@ export function QuickQuote({
       </div>
       <Desking
         key={revision}
+        draftScope={ws.org.id + "/" + ws.member.id}
+        persistDraft={!demo}
+        onDraftReady={clearDraft}
         inventory={ws.inventory}
         pricing={ws.product_pricing?.[0]}
         canViewProfit={canDesk(ws.member.role)}
@@ -90,7 +99,10 @@ export function QuickQuote({
         >
           <CustomerForm
             demo={demo}
-            onComplete={onComplete}
+            onComplete={(id) => {
+              void clearDraft.current?.();
+              onComplete(id);
+            }}
             existing={null}
             purpose="quick_quote"
             onUseExisting={(customerId, source) =>

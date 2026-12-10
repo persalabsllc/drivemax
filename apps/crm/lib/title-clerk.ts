@@ -54,6 +54,10 @@ export type TitleCase = {
   checklist: Partial<Record<TitleCheck, CheckState>>;
   notes: string;
   pending_reason: string;
+  clerk_staff_id?: string | null;
+  signed_jacket_file_id?: string | null;
+  filing_due_on?: string | null;
+  evidence?: Record<string, { file_id: string | null; reason: string }>;
   next_action_on: string | null;
   ready_on: string | null;
   submitted_on: string | null;
@@ -109,6 +113,18 @@ export const titleCaseValues = z.object({
   ),
   notes: z.string().trim().max(4000),
   pending_reason: z.string().trim().max(1000),
+  clerk_staff_id: z.uuid().nullable().optional(),
+  signed_jacket_file_id: z.uuid().nullable().optional(),
+  filing_due_on: date.optional(),
+  evidence: z
+    .record(
+      z.string(),
+      z.object({
+        file_id: z.uuid().nullable(),
+        reason: z.string().trim().max(500),
+      }),
+    )
+    .optional(),
   next_action_on: date,
   ready_on: date,
   submitted_on: date,
@@ -188,6 +204,16 @@ export const titleErrors = [
   "Manager required to correct DMV amounts",
   "Enter valid DMV fees and taxes",
   "Enter a reason for these DMV amounts",
+  "Receive this tag into stock before issuing it.",
+  "Recorded tag identity is fixed; void and record the correct tag.",
+  "Choose signed or title evidence from this deal.",
+  "Record a reviewed file or a reason for each title exception.",
+  "Assign a clerk and follow-up date for a pending title.",
+  "Record the DMV submission date or explain the exception.",
+  "Select an active clerk.",
+  "Select a signed file belonging to this deal.",
+  "A manager must document the basis for a replacement tag.",
+  "Only a second tag may be recorded for this sale.",
 ] as const;
 export function calendarDays(from: string, to: string): number {
   return Math.round(
@@ -231,6 +257,10 @@ export function titleValues(c: TitleCase): z.infer<typeof titleCaseValues> {
     checklist: { ...c.checklist },
     notes: c.notes,
     pending_reason: c.pending_reason,
+    clerk_staff_id: c.clerk_staff_id ?? null,
+    signed_jacket_file_id: c.signed_jacket_file_id ?? null,
+    filing_due_on: c.filing_due_on ?? null,
+    evidence: c.evidence ?? {},
     next_action_on: c.next_action_on,
     ready_on: c.ready_on,
     submitted_on: c.submitted_on,
@@ -261,5 +291,29 @@ export function titleValidation(
     (v.status === "complete") !== !!v.completed_on
   )
     return titleErrors[4];
+  return null;
+}
+
+export function titleEvidenceError(v: z.infer<typeof titleCaseValues>) {
+  if (v.status === "pending" && (!v.clerk_staff_id || !v.next_action_on))
+    return "Assign a clerk and follow-up date for a pending title.";
+  if (v.status !== "complete") return null;
+  for (const key of [
+    "buyer_signatures",
+    "dmv_receipt",
+    "transfer_verified",
+  ] as const) {
+    const e = v.evidence?.[key];
+    if (
+      (!e?.file_id || v.checklist[key] === "not_needed") &&
+      (e?.reason.trim().length ?? 0) < 3
+    )
+      return "Record a reviewed file or a reason for each title exception.";
+  }
+  if (
+    !v.submitted_on &&
+    (v.evidence?.dmv_receipt?.reason.trim().length ?? 0) < 3
+  )
+    return "Record the DMV submission date or explain the exception.";
   return null;
 }

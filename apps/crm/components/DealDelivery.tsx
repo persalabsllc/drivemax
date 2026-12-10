@@ -20,6 +20,7 @@ import {
   fundingStages,
   deliveryChecks,
 } from "../lib/sales-work";
+import { DealDeposits } from "./DealDeposits";
 import { DocumentUpload } from "./DocumentUpload";
 import { SectionTitle } from "./ui";
 export function DealDelivery({
@@ -55,6 +56,20 @@ export function DealDelivery({
     setDraft({ ...draft, ...values });
   const checks = deliveryChecks(ws, o);
   const manager = canManage(ws.member.role);
+  const fundingOwner =
+    manager ||
+    (ws.member.role === "finance" &&
+      saved?.funding_owner_id === ws.member.staff_id);
+  const items = draft.funding_items ?? [];
+  const fundingFiles = (ws.deal_files ?? []).filter(
+    (f) => f.opportunity_id === o.id,
+  );
+  const changeItem = (id: string, patchItem: Partial<(typeof items)[number]>) =>
+    patch({
+      funding_items: items.map((item) =>
+        item.id === id ? { ...item, ...patchItem } : item,
+      ),
+    });
   return (
     <section className="profile-work-section">
       <SectionTitle
@@ -78,9 +93,31 @@ export function DealDelivery({
           </select>
         </label>
         <label>
-          Funding status
+          Funding owner
           <select
             disabled={!manager}
+            value={draft.funding_owner_id ?? ""}
+            onChange={(e) =>
+              patch({ funding_owner_id: e.target.value || null })
+            }
+          >
+            <option value="">Unassigned</option>
+            {ws.staff
+              .filter(
+                (s) =>
+                  s.active && ["owner", "manager", "finance"].includes(s.role),
+              )
+              .map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+          </select>
+        </label>
+        <label>
+          Funding status
+          <select
+            disabled={!fundingOwner}
             value={draft.funding}
             onChange={(e) =>
               patch({ funding: e.target.value as typeof draft.funding })
@@ -96,7 +133,7 @@ export function DealDelivery({
         <label>
           Lender
           <input
-            disabled={!manager}
+            disabled={!fundingOwner}
             value={draft.lender}
             onChange={(e) => patch({ lender: e.target.value })}
           />
@@ -105,21 +142,120 @@ export function DealDelivery({
           Funded on
           <input
             type="date"
-            disabled={!manager}
+            disabled={!fundingOwner}
             value={draft.funded_on}
             onChange={(e) => patch({ funded_on: e.target.value })}
           />
         </label>
       </div>
       <label>
-        Outstanding stipulations
+        Lender instructions / existing stipulations
         <textarea
-          disabled={!manager}
+          disabled={!fundingOwner}
           value={draft.stipulations}
           onChange={(e) => patch({ stipulations: e.target.value })}
           placeholder="Proof of income, proof of residence, insurance binder…"
         />
       </label>
+      <h3>Funding stipulations</h3>
+      {items.map((item) => (
+        <fieldset key={item.id} className="form-grid" disabled={!fundingOwner}>
+          <label>
+            Requirement
+            <input
+              maxLength={180}
+              value={item.name}
+              onChange={(e) => changeItem(item.id, { name: e.target.value })}
+            />
+          </label>
+          <label>
+            Item owner
+            <select
+              value={item.owner_id ?? ""}
+              onChange={(e) =>
+                changeItem(item.id, { owner_id: e.target.value || null })
+              }
+            >
+              <option value="">Funding owner</option>
+              {ws.staff
+                .filter((s) => s.active)
+                .map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+            </select>
+          </label>
+          <label>
+            Due on
+            <input
+              type="date"
+              value={item.due}
+              onChange={(e) => changeItem(item.id, { due: e.target.value })}
+            />
+          </label>
+          <label>
+            Supporting document
+            <select
+              value={item.document_id ?? ""}
+              onChange={(e) =>
+                changeItem(item.id, { document_id: e.target.value || null })
+              }
+            >
+              <option value="">Choose from deal file</option>
+              {fundingFiles.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="check-line">
+            <input
+              type="checkbox"
+              checked={item.done}
+              onChange={(e) => changeItem(item.id, { done: e.target.checked })}
+            />
+            Cleared by lender
+          </label>
+          <button
+            className="btn small"
+            type="button"
+            onClick={() =>
+              patch({ funding_items: items.filter((i) => i.id !== item.id) })
+            }
+          >
+            Remove item
+          </button>
+        </fieldset>
+      ))}
+      {fundingOwner && items.length < 30 && (
+        <button
+          className="btn small"
+          type="button"
+          onClick={() =>
+            patch({
+              funding_items: [
+                ...items,
+                {
+                  id: crypto.randomUUID(),
+                  name: "",
+                  due: "",
+                  done: false,
+                  document_id: null,
+                },
+              ],
+            })
+          }
+        >
+          Add stipulation
+        </button>
+      )}
+      {o.status === "sold" && manager && (
+        <a className="btn small" href={"?view=money-owed&opportunity=" + o.id}>
+          Review funding and receipts
+        </a>
+      )}
       <label>
         Secure credit application link
         <input
@@ -207,6 +343,7 @@ export function DealDelivery({
         <Save size={15} />
         Save deal progress
       </button>
+      <DealDeposits ws={ws} opportunityId={o.id} demo={demo} />
       <div className="deal-files">
         <SectionTitle
           title="Deal file"

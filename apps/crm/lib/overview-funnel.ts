@@ -1,3 +1,4 @@
+import { connectedCall } from "./contact-outcomes";
 import {
   canManage,
   dayKey,
@@ -17,7 +18,7 @@ export const funnelSteps = [
     key: "contacted",
     label: "Contacted",
     detail:
-      "Logged calls, personal messages sent or received, and deals marked contacted. Automatic emails are excluded.",
+      "Connected calls, personal messages sent or received, and deals marked contacted. Automatic emails are excluded.",
   },
   {
     key: "appointments",
@@ -104,7 +105,7 @@ export function overviewFunnel(ws: Workspace, from: string, to: string) {
       add("sold", o.customer_id, o.id, o.sold_on);
   }
   for (const a of ws.activities)
-    if (a.kind === "call")
+    if (a.kind === "call" && connectedCall(a.body))
       add("contacted", a.customer_id, a.opportunity_id, a.created_at);
   for (const m of ws.messages ?? []) {
     const humanSent =

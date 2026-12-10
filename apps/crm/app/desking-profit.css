@@ -108,3 +108,69 @@
     display: none !important;
   }
 }
+
+.desk-work-fields {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.desk-working-bar {
+  display: flex;
+  gap: 0.8rem;
+  flex-wrap: wrap;
+  align-items: center;
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--panel, #fff);
+  border: 1px solid #cdd8e1;
+  border-radius: 0.5rem;
+  padding: 0.6rem 0.8rem;
+  margin-bottom: 0.8rem;
+}
+.desk-working-bar > div,
+.desk-review-figures > div {
+  display: grid;
+  gap: 0.15rem;
+}
+.desk-working-bar small,
+.desk-review-figures dt {
+  font-size: 0.76rem;
+}
+.desk-review-figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 0.7rem;
+  margin: 0.4rem 0;
+}
+.desk-review-figures dd {
+  margin: 0;
+  font-weight: 650;
+}
+.desk-tax-review {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.jacket-context {
+  min-width: 0;
+  display: grid;
+  gap: 0.25rem;
+}
+.jacket-context small {
+  overflow-wrap: anywhere;
+}
+.customer-profile-modal .jacket-subtabs {
+  border-top: 0;
+  padding-top: 0;
+}
+@media (max-width: 650px) {
+  .desk-working-bar {
+    position: static;
+  }
+  .desk-working-bar > div {
+    min-width: 42%;
+  }
+}

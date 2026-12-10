@@ -51,6 +51,11 @@ export type MoneyEntry = {
   reference: string;
   notes: string;
   reversal_of: string | null;
+  card_payment_id?: string | null;
+  store_deposit_id?: string | null;
+  store_return_id?: string | null;
+  card_adjustment_type?: "refund" | "dispute" | "dispute_release" | null;
+  card_adjustment_of?: string | null;
   created_at: string;
   created_by: string;
 };
@@ -165,6 +170,7 @@ export function suggestedMoneyPlan(
     ),
   };
 }
+export const receiptSign = (e: MoneyEntry) => e.reversal_of || e.store_return_id || e.card_adjustment_type === "refund" || e.card_adjustment_type === "dispute" ? -1 : 1;
 export function receivableRows(ws: Workspace, today: string) {
   return (ws.sales ?? [])
     .map((sale) => {
@@ -177,7 +183,7 @@ export function receivableRows(ws: Workspace, today: string) {
           entries
             .filter((e) => e.kind === kind)
             .reduce(
-              (n, e) => n + (e.reversal_of ? -1 : 1) * cents(e.amount),
+              (n, e) => n + receiptSign(e) * cents(e.amount),
               0,
             ),
         );

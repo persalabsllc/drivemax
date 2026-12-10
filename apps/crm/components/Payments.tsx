@@ -176,6 +176,10 @@ export function Payments({ ws, demo }: { ws: Workspace; demo: boolean }) {
   const [attempt, setAttempt] = useState<Attempt | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [manualEntry, setManualEntry] = useState(false);
+  const [dealId, setDealId] = useState("");
+  const [stockId, setStockId] = useState("");
+  const [payer, setPayer] = useState("");
+  const deals = ws.opportunities.filter(o => o.status !== "lost" && (ws.member.role !== "sales" || o.assigned_to === ws.member.staff_id));
   const [change, setChange] = useState<PaymentChange | null>(null);
   const [changeError, setChangeError] = useState("");
   const [notice, setNotice] = useState<{ location: PaymentChange["location"]; text: string; error?: boolean } | null>(null);
@@ -185,6 +189,15 @@ export function Payments({ ws, demo }: { ws: Workspace; demo: boolean }) {
   const attemptId = useRef<string | null>(null);
   const employee = ws.member.staff_id || "";
   const storageKey = `dmcrm:payment:${ws.org.id}:${ws.member.id}`;
+  useEffect(() => {
+    const oid=new URLSearchParams(window.location.search).get("opportunity");
+    const deal=oid&&ws.opportunities.find(o=>o.id===oid && (ws.member.role!=="sales" || o.assigned_to===ws.member.staff_id));
+    if(deal){
+      setDealId(deal.id);
+      setPayer(ws.customers.find(c=>c.id===deal.customer_id)?.name??"");
+      setStockId(deal.inventory_id??"");
+    }
+  }, [ws.opportunities,ws.customers,ws.member.role,ws.member.staff_id]);
   const stock = ws.inventory;
   const manual = manualEntry || stock.length === 0;
   const paused = busy || initializing;
@@ -297,7 +310,7 @@ export function Payments({ ws, demo }: { ws: Workspace; demo: boolean }) {
       remember(storageKey, id);
       try {
         const next = await command({
-          action: "create", id, employee_id: employee, ...stockFields,
+          action: "create", id, employee_id: employee, ...stockFields, ...(dealId ? { opportunity_id: dealId } : {}),
           payer_name: String(form.get("payer") || "").trim(), purpose: String(form.get("purpose") || "").trim(), amount_cents: parsed.cents,
         });
         accept(next);
@@ -475,11 +488,20 @@ export function Payments({ ws, demo }: { ws: Workspace; demo: boolean }) {
         <button type="button" className="text-btn" disabled={paused} onClick={close}>Back to payments</button>
       </div> : <form className="dm-payment-form" onSubmit={create}>
         <div className="dm-payment-fields">
-          <label>Customer name<input name="payer" autoComplete="off" maxLength={120} required /></label>
+          <label>Apply to deal<select value={dealId} onChange={e => {
+            const deal = deals.find(o => o.id === e.target.value);
+            setDealId(e.target.value);
+            setPayer(ws.customers.find(c => c.id === deal?.customer_id)?.name ?? "");
+            setStockId(deal?.inventory_id ?? "");
+            if (deal?.inventory_id) setManualEntry(false);
+          }}><option value="">Unmatched payment / other purpose</option>
+            {deals.map(o => <option key={o.id} value={o.id}>{ws.customers.find(c => c.id === o.customer_id)?.name} · {o.vehicle_interest || o.title}</option>)}
+          </select></label>
+          <label>Customer name<input name="payer" value={payer} onChange={e => setPayer(e.target.value)} autoComplete="off" maxLength={120} required /></label>
           <label>Amount (USD)<input name="amount" type="number" step="0.01" min="0.50" max="999999.99" inputMode="decimal" placeholder="0.00" autoComplete="off" required /></label>
           <div className="dm-payment-source">
             {manual ? <label>Stock number or reference<input name="reference" maxLength={250} autoComplete="off" required /></label> :
-              <label>Stock number<select name="stock" defaultValue="" required>
+              <label>Stock number<select name="stock" value={stockId} onChange={e => setStockId(e.target.value)} required>
                 <option value="" disabled>Select a vehicle</option>
                 {stock.map(v => <option key={v.id} value={v.id}>{v.stock_number} · {vehicleName(v)}{v.status === "sold" ? " (sold)" : v.status === "archived" ? " (archived)" : ""}</option>)}
               </select></label>}

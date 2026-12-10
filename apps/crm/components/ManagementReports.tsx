@@ -1,5 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
+import { WeeklyScorecard } from "./WeeklyScorecard";
+import type { ScoreLink } from "../lib/weekly-scorecard";
 import {
   Plus,
   Download,
@@ -57,8 +59,10 @@ export function ManagementReports({
   demo,
   onRefresh,
   onOpen,
+  onScoreOpen,
 }: {
   ws: Workspace;
+  onScoreOpen?: (link:ScoreLink)=>void;
   run: ManagementRun;
   busy: boolean;
   demo: boolean;
@@ -126,6 +130,7 @@ export function ManagementReports({
           snapshot; automatic schedules run only in the live CRM.
         </p>
       )}
+      {onScoreOpen && <WeeklyScorecard ws={ws} demo={demo} onOpen={onScoreOpen}/>}
       <div className="management-report-layout">
         <aside className="report-library" aria-label="Saved reports">
           <button

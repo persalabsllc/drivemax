@@ -14,6 +14,8 @@ import {
   preferencesSchema,
   matchInventory,
 } from "../lib/sales-work";
+import { vehicleName } from "../lib/vehicles";
+import { matchOutcomes } from "../lib/stock-workflow";
 import { Empty, SectionTitle, Modal } from "./ui";
 type Run = (p: Command, message?: string) => Promise<{ ok: boolean }>;
 export function BuyerPreferences({
@@ -189,23 +191,106 @@ export function BuyerMatches({
     subject: string;
     body: string;
   } | null>(null);
-  const groups = (ws.buyer_preferences ?? [])
-    .filter((p) => p.active)
-    .flatMap((p) => {
-      const c = ws.customers.find((c) => c.id === p.id);
-      if (!c || (!canManage(ws.member.role) && c.assigned_to !== myStaffId(ws)))
-        return [];
-      return matchInventory(p, ws.inventory, ws.inventory_prep).map((m) => ({
-        c,
+  const [includeClosed, setIncludeClosed] = useState(false);
+  const preferences = (ws.buyer_preferences ?? []).filter(
+    (p) =>
+      p.active &&
+      (canManage(ws.member.role) ||
+        ws.customers.some(
+          (c) => c.id === p.id && c.assigned_to === myStaffId(ws),
+        )),
+  );
+  const demand = new Map<
+    string,
+    { buyers: number; unmatched: number; budgets: number[] }
+  >();
+  const groups = preferences.flatMap((p) => {
+    const c = ws.customers.find((c) => c.id === p.id);
+    if (!c) return [];
+    const matches = matchInventory(p, ws.inventory, ws.inventory_prep);
+    const relevant = (ws.match_results ?? []).filter(
+      (e) => e.customer_id === c.id,
+    );
+    const category = (
+      [p.make, p.model].filter(Boolean).join(" ") ||
+      p.body ||
+      "Any vehicle"
+    )
+      .trim()
+      .toUpperCase();
+    const summary = demand.get(category) ?? {
+      buyers: 0,
+      unmatched: 0,
+      budgets: [],
+    };
+    summary.buyers++;
+    if (
+      !matches.some(
+        (m) =>
+          !relevant.some(
+            (e) =>
+              e.inventory_id === m.vehicle.id &&
+              ["declined", "purchased"].includes(e.outcome),
+          ),
+      )
+    )
+      summary.unmatched++;
+    if (p.max_price !== null) summary.budgets.push(p.max_price);
+    demand.set(category, summary);
+    if (includeClosed) {
+      for (const row of relevant) {
+        if (matches.some((m) => m.vehicle.id === row.inventory_id)) continue;
+        const v = ws.inventory.find((v) => v.id === row.inventory_id);
+        if (v) matches.push({ vehicle: v, label: vehicleName(v), verify: [] });
+      }
+    }
+    return matches
+      .map((m) => ({
         ...m,
-      }));
-    });
+        c,
+        outcome: relevant.find((r) => r.inventory_id === m.vehicle.id),
+      }))
+      .filter(
+        (m) =>
+          includeClosed ||
+          !["declined", "purchased"].includes(m.outcome?.outcome ?? "new"),
+      );
+  });
+  const [limit, setLimit] = useState(50);
   return (
     <section className="panel buyer-match-panel">
       <SectionTitle
         title="Buyers for your inventory"
         subtitle="Matches update as vehicles arrive or CRM asking prices change. Verify equipment before offering it."
       />
+      {canManage(ws.member.role) && demand.size > 0 && (
+        <details>
+          <summary>
+            Buying demand · {preferences.length} active wish lists
+          </summary>
+          {[...demand]
+            .sort(
+              (a, b) =>
+                b[1].unmatched - a[1].unmatched || b[1].buyers - a[1].buyers,
+            )
+            .map(([label, item]) => (
+              <p key={label}>
+                {label} · {item.buyers} {item.buyers === 1 ? "buyer" : "buyers"}{" "}
+                · {item.unmatched} without a matching unit
+                {item.budgets.length > 0 &&
+                  " · budgets up to " + money(Math.max(...item.budgets))}
+              </p>
+            ))}
+        </details>
+      )}
+      <label className="check-line">
+        <input
+          type="checkbox"
+          checked={includeClosed}
+          onChange={(e) => setIncludeClosed(e.target.checked)}
+        />{" "}
+        Include passed and purchased matches
+      </label>
       {!groups.length ? (
         <Empty
           title="Build your buyer list"
@@ -213,7 +298,7 @@ export function BuyerMatches({
         />
       ) : (
         <div className="work-list">
-          {groups.slice(0, 50).map((m) => (
+          {groups.slice(0, limit).map((m) => (
             <article key={m.c.id + m.vehicle.id} className="work-row">
               <Car size={24} />
               <div className="work-person">
@@ -229,9 +314,44 @@ export function BuyerMatches({
                     : `Stock ${m.vehicle.stock_number} · ${m.vehicle.mileage.toLocaleString()} miles`}
                 </small>
               </div>
+              <label>
+                Outcome
+                <select
+                  aria-label={
+                    "Match outcome for " +
+                    m.c.name +
+                    " stock " +
+                    m.vehicle.stock_number
+                  }
+                  disabled={busy}
+                  value={m.outcome?.outcome ?? "new"}
+                  onChange={(e) =>
+                    void run(
+                      {
+                        type: "set_buyer_match",
+                        id: m.c.id,
+                        inventory_id: m.vehicle.id,
+                        revision: m.outcome?.revision ?? 0,
+                        outcome: e.target.value as keyof typeof matchOutcomes,
+                      },
+                      "Match outcome recorded",
+                    )
+                  }
+                >
+                  {Object.entries(matchOutcomes).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <button
                 className="btn small"
-                disabled={!m.c.email || m.c.email_opt_out}
+                disabled={
+                  m.vehicle.status !== "in_stock" ||
+                  !m.c.email ||
+                  m.c.email_opt_out
+                }
                 onClick={() =>
                   setDraft({
                     customer: m.c,
@@ -246,6 +366,11 @@ export function BuyerMatches({
             </article>
           ))}
         </div>
+      )}
+      {groups.length > limit && (
+        <button className="btn" onClick={() => setLimit(limit + 50)}>
+          Show more matches
+        </button>
       )}
       {draft && (
         <Modal

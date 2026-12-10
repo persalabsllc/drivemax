@@ -1,3 +1,4 @@
+import { fiProductName } from "../lib/fi-menu";
 import { productsTotal } from "../lib/operations";
 import {
   type Customer,
@@ -37,7 +38,8 @@ export function PriceQuotePrint({
     ["Selling price", values.price],
     ["Document fee", values.docFee],
     ["Taxable add-ons", values.addOns ?? 0],
-    ...(values.showProtectionProducts !== false
+    ...(values.showProtectionProducts !== false ||
+    values.customerPresentation === 2
       ? [["Protection products", productsTotal(values)] as [string, number]]
       : []),
     ["Highway-use tax", totals.tax],
@@ -119,7 +121,10 @@ export function PriceQuotePrint({
                 <thead>
                   <tr>
                     <th scope="col">
-                      {values.showAPR !== false ? "Term / APR" : "Term"}
+                      {values.customerPresentation === 2 ||
+                      values.showAPR !== false
+                        ? "Term / APR"
+                        : "Term"}
                     </th>
                     {downs.map((down, col) => (
                       <th scope="col" key={col}>
@@ -135,7 +140,8 @@ export function PriceQuotePrint({
                       <th scope="row">
                         <strong>{term.months}</strong>
                         <span>months</span>
-                        {values.showAPR !== false && (
+                        {(values.customerPresentation === 2 ||
+                          values.showAPR !== false) && (
                           <small>{term.apr}% APR</small>
                         )}
                       </th>
@@ -215,6 +221,17 @@ export function PriceQuotePrint({
               </tr>
             </tbody>
           </table>
+          {values.customerPresentation === 2 &&
+            values.showProtectionProducts !== false &&
+            !!values.products?.length && (
+              <ul className="pq-grid-note">
+                {values.products.map((p) => (
+                  <li key={p.id}>
+                    {fiProductName(p)} · {fullMoney(p.price)}
+                  </li>
+                ))}
+              </ul>
+            )}
           {values.showProtectionProducts === false &&
             productsTotal(values) > 0 && (
               <p className="pq-grid-note">
@@ -228,7 +245,8 @@ export function PriceQuotePrint({
               <strong>{fullMoney(totals.payment)} / month</strong>
               <p>
                 {values.months} months ·{" "}
-                {values.showAPR !== false && <>{values.apr}% APR · </>}
+                {(values.customerPresentation === 2 ||
+                  values.showAPR !== false) && <>{values.apr}% APR · </>}
                 {fullMoney(values.downPayment)} down
               </p>
             </div>

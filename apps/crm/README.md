@@ -22,7 +22,7 @@ A standalone Next.js application for Drive Max customer management, showroom vis
 
 The new host uses the same CRM project and database. Password sign-in, manager-issued setup links and API calls use the current host; session cookies have no parent-domain scope. No OAuth or emailed authentication callback is enabled. A new host requires a fresh sign-in with the existing CRM account. The login page directs staff into the live workspace; `/demo` remains a separate, explicitly labeled sample-data route for testing.
 
-Settings provides staff access, dealership details, account-scoped exports and an explicit communication connection status. A workspace JSON export is not a database backup or a tested restore process; automatic backup retention and a restore drill still need verification with the database provider before treating exports as a recovery plan.
+Settings provides staff access, dealership details, an audited owner-only workspace JSON export, and channel status. The export contains CRM records and document metadata. Database backups and private Storage objects require separate recovery coverage. The isolated upgrade-and-restore exercise in `tests/workspace-recovery.test.ts` opens a restored signed-PDF fixture and verifies its checksum alongside its sale, title trail, receipt and check. Production retention and recoverability depend on the provider settings and stored originals.
 
 Use the committed lockfile with `npm ci`. Required variables are listed in `.env.example`. Only the Supabase URL and publishable key are public; the service role and database connection remain server-only. Never commit environment files.
 
@@ -117,11 +117,11 @@ Database functions and the private outbox are service-only. Claims use row locks
 
 Every read independently verifies the authenticated user and active CRM membership, then scopes all queries by the server-resolved dealership. Every mutation is schema-validated and passed to an atomic RPC that re-checks membership and validates cross-record tenant references. Anonymous/authenticated browser roles cannot access business tables or invoke the command RPC. Composite foreign keys reject cross-dealership references. POST requires a matching Origin. Only trusted server code has the service role key.
 
-The foundation uses one active dealership per user in the UI. The database supports multiple dealerships, but self-service onboarding, organization switching, customer-level permissions, MFA enrollment UX, billing, backup/restore drills, large-book pagination, and production observability remain pre-commercial-launch work. Shared Supabase infrastructure and owner identities are still dependencies to separate when migrating to an independent hosting account.
+The foundation uses one active dealership per user in the UI. The database supports multiple dealerships, but self-service onboarding, organization switching, customer-level permissions, MFA enrollment UX, billing, provider-level disaster recovery verification, large-book pagination, and production observability remain pre-commercial-launch work. Shared Supabase infrastructure and owner identities are still dependencies to separate when migrating to an independent hosting account.
 
 ## Explicitly not connected yet
 
-SMS delivery/receipt, direct external mailbox import, telephony, two-way inventory synchronization, live book values, e-signatures, lender submissions, and regulated final contracts. Nothing is sent when a sample interaction is logged. Printed forms require review and signatures; condition attestations, signatures, and notarization are not filled automatically.
+Direct external mailbox import, telephony, two-way inventory synchronization, live book values, e-signatures, lender submissions, and regulated final contracts. Nothing is sent when a sample interaction is logged. Printed forms require review and signatures; condition attestations, signatures, and notarization are not filled automatically.
 
 ## Checks
 
@@ -238,13 +238,9 @@ session was signed out. Do not describe the Page as connected until an actual
 message arrives and appears in the CRM. Settings -> Lead sources & texting
 shows whether configuration exists and the last received message time.
 
-**Next communications priority:** Kyle confirmed **Telnyx** on October 27,
-2026, and confirmed the Telnyx account has **not been set up yet**. Do not use
-Twilio. Telnyx customer SMS and employee SMS alerts still need provider
-account/number/campaign setup and transport implementation. Keep
-customer consent and STOP handling separate from employee alert preferences.
-Existing customer texts remain drafts. Do not change or port the public
-252-541-0040 number without discussing the intended number arrangement first.
+### Customer SMS
+
+Configure server-side `TELNYX_API_KEY`, `TELNYX_PHONE_NUMBER` (a registered US number in E.164 format), `TELNYX_MESSAGING_PROFILE_ID` and the account's base64 Ed25519 `TELNYX_PUBLIC_KEY` on the CRM production project. Set the profile's messaging webhook to `https://crm.drivemaxusedcars.com/api/integrations/telnyx` and redeploy after configuring the variables. Settings shows transport configuration. A signed inbound event and carrier delivery receipt validate the provider connection. CRM demo and preview environments do not send. Customer messaging respects the documented phone permission and carrier opt-out. Employee alerts use their separate existing notification channels.
 
 ## Saved management reports and service (migration 029)
 

@@ -304,6 +304,8 @@ export function buildManagementReport(
       sold: selected.length,
       gross: selected.length && !maths.length ? null : gross,
       pvr: maths.length ? gross / maths.length : null,
+      provisionalDeals: maths.filter(m => m.reserveSource === "estimate").length,
+      provisionalGross: maths.reduce((n,m) => n+(m.reserveSource === "estimate" ? m.gross??0 : 0),0),
       incomplete: selected.length - maths.length,
     };
   };
@@ -374,6 +376,8 @@ export function buildManagementReport(
     `Sales use sold dates; opportunity counts use created dates. Period: ${range.from} through ${range.to}.`,
     `Comparison: ${range.previous_from} through ${range.previous_to}. Current balances, inventory, tasks, and repairs are as of ${today}; historical values are not inferred.`,
   ];
+  if (current.provisionalDeals)
+    notes.push(`${current.provisionalDeals} deal(s) include an estimated lender reserve. Their combined gross of ${new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"}).format(current.provisionalGross)} is provisional until lender settlement.`);
   if (current.incomplete || previous.incomplete)
     notes.push(
       `Incomplete deal costs: ${current.incomplete} this period, ${previous.incomplete} comparison period. Those deals count as sold but are excluded from gross and PVR.`,

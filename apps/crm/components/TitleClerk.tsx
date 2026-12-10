@@ -34,6 +34,10 @@ import {
   titleAmounts,
   titleAmountsNeedReview,
 } from "../lib/title-clerk-money";
+import { demoTagStock } from "../lib/tag-register";
+import { jacketFiles } from "../lib/jacket-files";
+import { InspectionBundle } from "./InspectionBundle";
+import TagRegister from "./TagRegister";
 import { TitleAmountEditor } from "./TitleAmountEditor";
 import { titleFormGroups } from "../lib/title-form-catalog";
 import {
@@ -49,6 +53,7 @@ import {
   titleDocumentPurposes,
   titleStatuses,
   titleValidation,
+  titleEvidenceError,
   titleValues,
   type CheckState,
   type TempTag,
@@ -69,6 +74,8 @@ const SoldPack = dynamic(() => import("./SoldPack").then((m) => m.SoldPack), {
 });
 type Run = (command: Command, message?: string) => Promise<{ ok: boolean }>;
 type Props = {
+  initialCaseId?: string;
+  onSelectCase?: (id: string | null) => void;
   ws: Workspace;
   demo: boolean;
   busy: boolean;
@@ -108,9 +115,15 @@ export function TitleClerk(props: Props) {
   const { ws } = props,
     today = dayKey();
   const [page, setPage] = useState<"queue" | "tags" | "history">("queue"),
-    [selected, setSelected] = useState<string | null>(null),
+    [selected, selectLocal] = useState<string | null>(
+      props.initialCaseId ?? null,
+    ),
     [search, setSearch] = useState(""),
     [filter, setFilter] = useState("all");
+  const setSelected = (id: string | null) => {
+    selectLocal(id);
+    props.onSelectCase?.(id);
+  };
   const cases = useMemo(
     () =>
       (ws.title_cases ?? []).filter(
@@ -173,7 +186,8 @@ export function TitleClerk(props: Props) {
         (filter === "aging"
           ? titleAge(c, today) >= 30
           : filter === "due"
-            ? !!c.next_action_on && c.next_action_on <= today
+            ? (!!c.next_action_on && c.next_action_on <= today) ||
+              (!c.submitted_on && !!c.filing_due_on && c.filing_due_on <= today)
             : filter === "missing_amounts"
               ? titleAmounts(ws, c).total === null
               : filter === "review_amounts"
@@ -337,6 +351,9 @@ export function TitleClerk(props: Props) {
           <small>Expired or expiring within 7 days</small>
         </button>
       </div>
+      {page === "tags" && canManage(ws.member.role) && (
+        <TagRegister demo={props.demo} tags={ws.temp_tags ?? []} />
+      )}
       <section className="tc-panel">
         <nav className="tc-tabs" aria-label="Title clerk sections">
           {(
@@ -672,7 +689,8 @@ function TitleCaseDetail({
     });
   }
   async function save() {
-    const invalid = titleValidation(c, draft, today);
+    const invalid =
+      titleValidation(c, draft, today) ?? titleEvidenceError(draft);
     if (invalid) {
       setError(invalid);
       return;
@@ -923,12 +941,125 @@ function TitleCaseDetail({
                       <option value="done">Done</option>
                       <option value="not_needed">N/A</option>
                     </select>
+                    {[
+                      "buyer_signatures",
+                      "dmv_receipt",
+                      "transfer_verified",
+                    ].includes(key) && (
+                      <span>
+                        <select
+                          aria-label={label + " reviewed file"}
+                          value={draft.evidence?.[key]?.file_id ?? ""}
+                          onChange={(e) =>
+                            change({
+                              evidence: {
+                                ...draft.evidence,
+                                [key]: {
+                                  file_id: e.target.value || null,
+                                  reason: draft.evidence?.[key]?.reason ?? "",
+                                },
+                              },
+                            })
+                          }
+                        >
+                          <option value="">
+                            Choose reviewed signed or title file…
+                          </option>
+                          {jacketFiles(ws, c.opportunity_id, c.sale_id)
+                            .filter(
+                              (f) =>
+                                f.opportunity_id === c.opportunity_id &&
+                                (f.kind === "signed" ||
+                                  (key !== "buyer_signatures" &&
+                                    f.kind === "title")),
+                            )
+                            .map((f) => (
+                              <option key={f.id} value={f.id}>
+                                {f.name}
+                              </option>
+                            ))}
+                        </select>
+                        <input
+                          aria-label={label + " exception or paper location"}
+                          placeholder="Exception reason or location of reviewed paper original"
+                          maxLength={500}
+                          value={draft.evidence?.[key]?.reason ?? ""}
+                          onChange={(e) =>
+                            change({
+                              evidence: {
+                                ...draft.evidence,
+                                [key]: {
+                                  file_id:
+                                    draft.evidence?.[key]?.file_id ?? null,
+                                  reason: e.target.value,
+                                },
+                              },
+                            })
+                          }
+                        />
+                      </span>
+                    )}
                   </label>
                 ))}
               </fieldset>
             </div>
             <div className="tc-status-editor">
               <h3>Status & next step</h3>
+              <label>
+                Complete signed deal jacket
+                <select
+                  disabled={!active || busy}
+                  value={draft.signed_jacket_file_id ?? ""}
+                  onChange={(e) =>
+                    change({ signed_jacket_file_id: e.target.value || null })
+                  }
+                >
+                  <option value="">
+                    Choose a reviewed complete signed packet…
+                  </option>
+                  {jacketFiles(ws, c.opportunity_id, c.sale_id)
+                    .filter(
+                      (f) =>
+                        f.opportunity_id === c.opportunity_id &&
+                        f.kind === "signed",
+                    )
+                    .map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <label>
+                Responsible clerk
+                <select
+                  disabled={!active || busy}
+                  value={draft.clerk_staff_id ?? ""}
+                  onChange={(e) =>
+                    change({ clerk_staff_id: e.target.value || null })
+                  }
+                >
+                  <option value="">Assign a clerk…</option>
+                  {ws.staff
+                    .filter((s) => s.active)
+                    .map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <label>
+                Filing due date
+                <input
+                  type="date"
+                  disabled={!active || busy}
+                  value={draft.filing_due_on ?? ""}
+                  onChange={(e) =>
+                    change({ filing_due_on: e.target.value || null })
+                  }
+                />
+              </label>
               <fieldset disabled={busy || !active}>
                 <label>
                   Paperwork status
@@ -1163,6 +1294,11 @@ function TitleCaseDetail({
           </div>
         )}
       </section>
+      <InspectionBundle
+        opportunity={c.opportunity_id}
+        files={jacketFiles(ws, c.opportunity_id, c.sale_id)}
+        demo={props.demo}
+      />
       {printForms && customer && opportunity && (
         <SoldPack
           workspace={ws}
@@ -1260,7 +1396,7 @@ function TitleDocuments({
       const f = ws.deal_files?.find((f) => f.id === d.file_id);
       return f ? [{ ...f, purpose: d.purpose }] : [];
     });
-  const available = (ws.deal_files ?? []).filter(
+  const available = jacketFiles(ws, c.opportunity_id, c.sale_id).filter(
     (f) =>
       f.opportunity_id === c.opportunity_id &&
       f.customer_id === c.customer_id &&
@@ -1487,7 +1623,12 @@ function TitleTags({
         </div>
         <button
           className="btn primary"
-          disabled={!active || tags.some((t) => t.status === "active")}
+          disabled={
+            !active ||
+            tags.some((t) => t.status === "active") ||
+            tags.length >= 2 ||
+            (tags.length > 0 && !canManage(props.ws.member.role))
+          }
           onClick={() => setEditing("new")}
         >
           <Plus size={16} /> Record tag
@@ -1551,6 +1692,8 @@ function TitleTags({
       {editing && (
         <TagEditor
           record={c}
+          demo={props.demo}
+          replacement={editing === "new" && tags.length > 0}
           tag={editing === "new" ? null : editing}
           busy={props.busy}
           run={props.run}
@@ -1563,12 +1706,16 @@ function TitleTags({
 function TagEditor({
   record: c,
   tag,
+  replacement,
+  demo,
   busy,
   run,
   onClose,
 }: {
   record: TitleCase;
   tag: TempTag | null;
+  replacement: boolean;
+  demo: boolean;
   busy: boolean;
   run: Run;
   onClose: () => void;
@@ -1602,6 +1749,19 @@ function TagEditor({
             setError("Expiration must be within 60 days of the issue date.");
             return;
           }
+          const serial = values.number.replaceAll("-", ""),
+            stock = demoTagStock.get(serial);
+          if (
+            demo &&
+            !tag &&
+            (!stock ||
+              stock.state !== "on_hand" ||
+              !stock.received_on ||
+              stock.received_on > values.issued_on)
+          ) {
+            setError("Receive this tag into stock before issuing it.");
+            return;
+          }
           const result = await run(
             {
               type: "save_temp_tag",
@@ -1612,8 +1772,17 @@ function TagEditor({
             },
             "Temporary tag saved",
           );
-          if (result.ok) onClose();
-          else
+          if (result.ok) {
+            if (demo && stock)
+              demoTagStock.set(serial, {
+                ...stock,
+                state: values.status === "void" ? "void" : "issued",
+                case_id: c.id,
+                voided_on: values.status === "void" ? values.closed_on : null,
+                void_reason: values.status === "void" ? values.notes : "",
+              });
+            onClose();
+          } else
             setError(
               "The tag was not saved. Check the message above and correct the record.",
             );
@@ -1634,7 +1803,8 @@ function TagEditor({
                   number: e.target.value.toUpperCase().trim(),
                 }))
               }
-              placeholder="Enter the printed tag number"
+              readOnly={!!tag}
+              placeholder="Enter a received stock serial"
             />
           </label>
           <div className="tc-date-grid">
@@ -1645,6 +1815,7 @@ function TagEditor({
                 required
                 min={c.sold_on}
                 max={today}
+                readOnly={!!tag}
                 value={values.issued_on}
                 onChange={(e) =>
                   setValues((v) => ({
@@ -1719,11 +1890,15 @@ function TagEditor({
             </label>
           )}
           <label>
-            Notes / reason
+            {replacement
+              ? "Manager review: document the basis for a second marker and the title inquiry history"
+              : "Notes / reason"}
             {["void", "replaced"].includes(values.status) ? " (required)" : ""}
             <textarea
               maxLength={2000}
-              required={["void", "replaced"].includes(values.status)}
+              required={
+                replacement || ["void", "replaced"].includes(values.status)
+              }
               value={values.notes}
               onChange={(e) =>
                 setValues((v) => ({ ...v, notes: e.target.value }))

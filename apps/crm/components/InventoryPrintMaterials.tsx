@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Download, FileText, Printer, ShieldCheck } from "lucide-react";
 import { Modal } from "./ui";
 import { vehicleName, type InventoryVehicle } from "../lib/vehicles";
@@ -13,7 +13,16 @@ import {
   stickerTotal,
   type PrintMaterialsDraft,
 } from "../lib/inventory-print";
-import { money } from "../lib/model";
+import { uploadDocument } from "../lib/document-upload";
+import {
+  getGuide,
+  saveGuide,
+  guideTermsSchema,
+  guideDraftFromTerms,
+  type GuideRequest,
+  type GuideTerms,
+} from "../lib/buyers-guide";
+import { dayKey, money } from "../lib/model";
 import StickerSpecifications from "./StickerSpecifications";
 import { emptyStickerSpecs } from "../lib/vehicle-specifications";
 import InventoryTitleApplication from "./InventoryTitleApplication";
@@ -22,11 +31,92 @@ import { defaultInventoryTitle } from "../lib/inventory-title";
 export default function InventoryPrintMaterials({
   vehicle,
   onClose,
+  demo = false,
+  dealId,
+  onSaved,
+  onHistoricalReview,
 }: {
-  vehicle: InventoryVehicle;
+  demo?: boolean;
+  dealId?: string;
+  onSaved?: () => void;
+  onHistoricalReview?: (terms: GuideTerms, reason: string) => void;
+  vehicle: Pick<
+    InventoryVehicle,
+    | "id"
+    | "price"
+    | "vin"
+    | "year"
+    | "make"
+    | "model"
+    | "trim"
+    | "stock_number"
+    | "mileage"
+    | "color"
+  >;
   onClose: () => void;
 }) {
-  const [draft, setDraft] = useState(() => defaultPrintMaterials(vehicle));
+  const [draft, setDraft] = useState(() => ({
+    ...defaultPrintMaterials(vehicle),
+    sticker: !dealId,
+  }));
+  const savedGuide = useRef<string | null>(null);
+  const [guideLoading, setGuideLoading] = useState(true),
+    [revision, setRevision] = useState(0),
+    [reason, setReason] = useState(""),
+    [guideError, setGuideError] = useState(""),
+    [guideBusy, setGuideBusy] = useState(false),
+    [loadKey, reload] = useState(0);
+  const scope: GuideRequest["scope"] = dealId ? "deal" : "stock",
+    target = dealId ?? vehicle.id;
+  useEffect(() => {
+    let active = true;
+    setGuideLoading(true);
+    setGuideError("");
+    getGuide(scope, target, demo)
+      .then((record) => {
+        if (active) {
+          setRevision(record.revision);
+          savedGuide.current = record.terms
+            ? JSON.stringify(guideTermsSchema.parse(record.terms))
+            : null;
+          if (record.terms) setDraft((d) => ({ ...d, ...record.terms! }));
+        }
+      })
+      .catch((e) => {
+        if (active) setGuideError(e.message);
+      })
+      .finally(() => {
+        if (active) setGuideLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [scope, target, demo, loadKey]);
+  async function persistGuide() {
+    setGuideBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const terms = guideTermsSchema.parse(draft);
+      if (reason.trim().length < 3)
+        throw Error("Enter the reason for establishing or changing the Guide.");
+      if (onHistoricalReview) {
+        onHistoricalReview(terms, reason.trim());
+        onClose();
+        return;
+      }
+      await saveGuide({ scope, id: target, revision, terms, reason }, demo);
+      setRevision(revision + 1);
+      savedGuide.current = JSON.stringify(terms);
+      setReason("");
+      setNotice("Buyers Guide terms saved.");
+      onSaved?.();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Unable to save Guide.");
+    } finally {
+      setGuideBusy(false);
+    }
+  }
   const [working, setWorking] = useState(false);
   const [lookingUp, setLookingUp] = useState(false);
   const [error, setError] = useState("");
@@ -49,6 +139,10 @@ export default function InventoryPrintMaterials({
 
   async function output(print: boolean) {
     if (generating.current) return;
+    if (draft.buyersGuide && (guideLoading || guideError)) {
+      setError("Load the saved Buyers Guide before printing.");
+      return;
+    }
     setError("");
     setNotice("");
     const parsed = printMaterialsSchema.safeParse(draft);
@@ -72,9 +166,57 @@ export default function InventoryPrintMaterials({
     generating.current = true;
     setWorking(true);
     try {
-      const { buildInventoryPrintPdf } =
-        await import("../lib/inventory-print-pdf");
+      if (draft.buyersGuide) {
+        const terms = guideTermsSchema.parse(draft);
+        if (JSON.stringify(terms) !== savedGuide.current) {
+          await saveGuide(
+            {
+              scope,
+              id: target,
+              revision,
+              terms,
+              reason:
+                reason.trim() ||
+                (savedGuide.current
+                  ? "Revised for printed Buyers Guide"
+                  : "Initial printed Buyers Guide"),
+            },
+            demo,
+          );
+          savedGuide.current = JSON.stringify(terms);
+          setRevision(revision + 1);
+          onSaved?.();
+        }
+      }
+      const { buildInventoryPrintPdf } = await import(
+        "../lib/inventory-print-pdf"
+      );
       const bytes = await buildInventoryPrintPdf(publicVehicle.data, draft);
+      if (draft.buyersGuide && !demo && !dealId) {
+        const guideBytes = await buildInventoryPrintPdf(
+          publicVehicle.data,
+          guideDraftFromTerms(
+            guideTermsSchema.parse(draft),
+            Number(draft.price),
+          ),
+        );
+        await uploadDocument(
+          new File(
+            [Uint8Array.from(guideBytes)],
+            `Buyers-Guide-${vehicle.stock_number}-${draft.guideLanguage ?? "en"}.pdf`,
+            { type: "application/pdf" },
+          ),
+          {
+            inventory_id: vehicle.id,
+            opportunity_id: null,
+            customer_id: null,
+            kind: "other",
+            document_date: dayKey(),
+            notes:
+              "Buyers Guide prepared for lot display. Verify physical posting on the vehicle.",
+          },
+        );
+      }
       const blob = new Blob([Uint8Array.from(bytes)], {
         type: "application/pdf",
       });
@@ -115,7 +257,13 @@ export default function InventoryPrintMaterials({
 
   return (
     <Modal
-      title="Print materials"
+      title={
+        onHistoricalReview
+          ? "Review historical Guide against the originals"
+          : dealId
+            ? "Review negotiated Buyers Guide"
+            : "Print materials"
+      }
       subtitle={`${vehicleName(vehicle)} · Stock ${vehicle.stock_number}`}
       onClose={() => {
         if (!generating.current) onClose();
@@ -124,79 +272,79 @@ export default function InventoryPrintMaterials({
     >
       <div className="inventory-print">
         <p className="inventory-print-intro">
-          Choose your documents and review the details before printing. Vehicle
-          information comes from saved inventory. Changes here apply to this
-          printout only.
+          Review the vehicle and warranty terms. Save approved terms to use them
+          in the deal paperwork.
         </p>
         <fieldset
           disabled={working || lookingUp}
           className="inventory-print-fields"
         >
           <legend className="sr-only">Print material options</legend>
-          <div className="inventory-print-choices">
-            <label className={draft.sticker ? "selected" : ""}>
-              <input
-                type="checkbox"
-                checked={draft.sticker}
-                onChange={(e) => change("sticker", e.target.checked)}
-                aria-label="Window sticker"
+          <div hidden={!!dealId}>
+            <div className="inventory-print-choices">
+              <label className={draft.sticker ? "selected" : ""}>
+                <input
+                  type="checkbox"
+                  checked={draft.sticker}
+                  onChange={(e) => change("sticker", e.target.checked)}
+                  aria-label="Window sticker"
+                />
+                <FileText size={23} />
+                <span>
+                  <strong>Window sticker</strong>
+                  <small>
+                    Dealer branding, vehicle details and asking price. One
+                    portrait page.
+                  </small>
+                </span>
+              </label>
+              <label className={draft.buyersGuide ? "selected" : ""}>
+                <input
+                  type="checkbox"
+                  checked={draft.buyersGuide}
+                  onChange={(e) => change("buyersGuide", e.target.checked)}
+                  aria-label="Buyers Guide"
+                />
+                <ShieldCheck size={23} />
+                <span>
+                  <strong>Buyers Guide</strong>
+                  <small>
+                    Editable warranty terms on the official FTC form. Front and
+                    back.
+                  </small>
+                </span>
+              </label>
+              <label
+                className={
+                  draft.titleApplication
+                    ? "selected inventory-title-choice"
+                    : "inventory-title-choice"
+                }
+              >
+                <input
+                  type="checkbox"
+                  checked={draft.titleApplication ?? false}
+                  onChange={(e) => change("titleApplication", e.target.checked)}
+                  aria-label="Title application — title only"
+                />
+                <FileText size={23} />
+                <span>
+                  <strong>Title application — title only</strong>
+                  <small>
+                    Editable NC MVR-1 with Drive Max Used Cars LLC as the owner.
+                    One page.
+                  </small>
+                </span>
+              </label>
+            </div>
+
+            {draft.titleApplication && (
+              <InventoryTitleApplication
+                value={draft.titleDetails ?? defaultInventoryTitle(vehicle)}
+                onChange={(value) => change("titleDetails", value)}
               />
-              <FileText size={23} />
-              <span>
-                <strong>Window sticker</strong>
-                <small>
-                  Dealer branding, vehicle details and asking price. One
-                  portrait page.
-                </small>
-              </span>
-            </label>
-            <label className={draft.buyersGuide ? "selected" : ""}>
-              <input
-                type="checkbox"
-                checked={draft.buyersGuide}
-                onChange={(e) => change("buyersGuide", e.target.checked)}
-                aria-label="Buyers Guide"
-              />
-              <ShieldCheck size={23} />
-              <span>
-                <strong>Buyers Guide</strong>
-                <small>
-                  Editable warranty terms on the official FTC form. Front and
-                  back.
-                </small>
-              </span>
-            </label>
-            <label
-              className={
-                draft.titleApplication
-                  ? "selected inventory-title-choice"
-                  : "inventory-title-choice"
-              }
-            >
-              <input
-                type="checkbox"
-                checked={draft.titleApplication ?? false}
-                onChange={(e) => change("titleApplication", e.target.checked)}
-                aria-label="Title application — title only"
-              />
-              <FileText size={23} />
-              <span>
-                <strong>Title application — title only</strong>
-                <small>
-                  Editable NC MVR-1 with Drive Max Used Cars LLC as the owner.
-                  One page.
-                </small>
-              </span>
-            </label>
+            )}
           </div>
-
-          {draft.titleApplication && (
-            <InventoryTitleApplication
-              value={draft.titleDetails ?? defaultInventoryTitle(vehicle)}
-              onChange={(value) => change("titleDetails", value)}
-            />
-          )}
-
           {draft.sticker && (
             <section
               className="inventory-print-section"
@@ -278,8 +426,82 @@ export default function InventoryPrintMaterials({
             >
               <div className="inventory-print-section-head">
                 <h3 id="guide-settings-title">Buyers Guide</h3>
-                <span>Review before each sale</span>
+                <span>
+                  {dealId ? "Negotiated terms" : "Terms for this stock unit"}
+                </span>
               </div>
+              {guideError && (
+                <p role="alert">
+                  {guideError}{" "}
+                  <button
+                    type="button"
+                    className="text-btn"
+                    onClick={() => reload((n) => n + 1)}
+                  >
+                    Retry
+                  </button>
+                </p>
+              )}
+              <label>
+                Buyers Guide language
+                <select
+                  value={draft.guideLanguage ?? "en"}
+                  onChange={(e) =>
+                    change("guideLanguage", e.target.value as "en" | "es")
+                  }
+                >
+                  <option value="en">English</option>
+                  <option value="es">Español</option>
+                </select>
+              </label>
+              {draft.warranty === "dealer" && draft.guideLanguage === "es" && (
+                <div className="inventory-print-grid">
+                  <label>
+                    Sistemas cubiertos
+                    <textarea
+                      value={draft.systemsEs}
+                      onChange={(e) => change("systemsEs", e.target.value)}
+                      maxLength={600}
+                    />
+                  </label>
+                  <label>
+                    Duración
+                    <textarea
+                      value={draft.durationEs}
+                      onChange={(e) => change("durationEs", e.target.value)}
+                      maxLength={200}
+                    />
+                  </label>
+                </div>
+              )}
+              <label>
+                Reason for saved terms
+                <input
+                  placeholder="Initial lot disclosure or negotiated change"
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  maxLength={500}
+                />
+              </label>
+              <button
+                type="button"
+                className="btn small"
+                disabled={
+                  guideLoading ||
+                  !!guideError ||
+                  guideBusy ||
+                  reason.trim().length < 3
+                }
+                onClick={persistGuide}
+              >
+                {guideBusy
+                  ? "Saving…"
+                  : dealId
+                    ? onHistoricalReview
+                      ? "Use reviewed historical terms"
+                      : "Save negotiated terms"
+                    : "Save terms for this VIN"}
+              </button>
               <div className="inventory-print-grid">
                 <label>
                   Warranty coverage
@@ -484,7 +706,9 @@ export default function InventoryPrintMaterials({
           <button
             type="button"
             className="btn"
-            disabled={working || lookingUp || !anySelected}
+            disabled={
+              working || lookingUp || !anySelected || !!onHistoricalReview
+            }
             onClick={() => void output(false)}
           >
             <Download size={16} /> Download PDF
@@ -492,7 +716,9 @@ export default function InventoryPrintMaterials({
           <button
             type="button"
             className="btn primary"
-            disabled={working || lookingUp || !anySelected}
+            disabled={
+              working || lookingUp || !anySelected || !!onHistoricalReview
+            }
             onClick={() => void output(true)}
           >
             <Printer size={16} />

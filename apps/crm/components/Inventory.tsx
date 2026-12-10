@@ -18,7 +18,19 @@ import {
   websiteInventoryIssue,
   type WebsiteInventoryLink,
 } from "../lib/website-inventory";
-import { type Command, dayKey, money } from "../lib/model";
+import { StockWorkspace } from "./StockWorkspace";
+import {
+  soldException,
+  stockEntries,
+  approvedPriceReview,
+} from "../lib/stock-workflow";
+import {
+  type Command,
+  type Workspace,
+  type Customer,
+  dayKey,
+  money,
+} from "../lib/model";
 import {
   type InventoryVehicle,
   inventorySchema,
@@ -40,7 +52,9 @@ const InventoryPrintMaterials = dynamic(
 function WebsiteInventoryCell({
   vehicle,
   link,
+  reviewLabel,
 }: {
+  reviewLabel?: string;
   vehicle: InventoryVehicle;
   link?: WebsiteInventoryLink;
 }) {
@@ -54,6 +68,7 @@ function WebsiteInventoryCell({
       <span className={`website-listing-state ${link?.state ?? "pending"}`}>
         {label}
       </span>
+      {reviewLabel && <strong className="subtext">{reviewLabel}</strong>}
       {issue && <small className="website-sync-issue">{issue}</small>}
       {link?.website_id && (
         <a
@@ -77,6 +92,12 @@ function WebsiteInventoryCell({
 }
 export function InventoryView({
   inventory,
+  ws,
+  run,
+  onOpenDeal,
+  initialInventoryId,
+  onSelectStock,
+  demo = false,
   onEdit,
   onAdd,
   websiteInventory = [],
@@ -87,6 +108,12 @@ export function InventoryView({
   showCosts = true,
 }: {
   inventory: InventoryVehicle[];
+  ws?: Workspace;
+  demo?: boolean;
+  run?: (c: Command, msg?: string) => Promise<{ ok: boolean }>;
+  onOpenDeal?: (c: Customer, o?: string) => void;
+  initialInventoryId?: string | null;
+  onSelectStock?: (id: string | null) => void;
   onEdit: (v: InventoryVehicle) => void;
   onAdd: () => void;
   websiteInventory?: WebsiteInventoryLink[];
@@ -96,13 +123,49 @@ export function InventoryView({
   canEdit?: boolean;
   showCosts?: boolean;
 }) {
+  const [selectedId, setSelectedId] = useState<string | null>(
+    initialInventoryId ?? null,
+  );
+  const selectStock = (id: string | null) => {
+    setSelectedId(id);
+    onSelectStock?.(id);
+  };
+  const current = inventory.find((v) => v.id === selectedId);
+  const exceptions =
+    canEdit && ws ? inventory.filter((v) => soldException(ws, v)) : [];
   const [filter, setFilter] = useState("in_stock"),
     [search, setSearch] = useState("");
   const today = dayKey();
+  const websiteById = new Map(
+    websiteInventory.map((link) => [link.inventory_id, link]),
+  );
+  const reviewLabel = (v: InventoryVehicle) => {
+    const link = websiteById.get(v.id);
+    if (
+      !ws ||
+      !link ||
+      !["available", "pending"].includes(link.listing_status ?? "") ||
+      link.website_price == null ||
+      link.website_price === v.price
+    )
+      return;
+    const review = approvedPriceReview(
+      stockEntries(ws, v.id),
+      v.price,
+      link.website_price,
+      today,
+    );
+    return review
+      ? "Promo through " + review.details.expires
+      : "Review advertised price";
+  };
   const selected = inventory
     .filter(
       (v) =>
-        (filter === "all" || v.status === filter) &&
+        (filter === "all" ||
+          v.status === filter ||
+          (filter === "price_review" &&
+            reviewLabel(v) === "Review advertised price")) &&
         [vehicleName(v), v.vin, v.stock_number]
           .join(" ")
           .toLowerCase()
@@ -110,11 +173,35 @@ export function InventoryView({
     )
     .sort((a, b) => a.acquired_on.localeCompare(b.acquired_on));
   const stock = inventory.filter((v) => v.status === "in_stock");
-  const websiteById = new Map(
-    websiteInventory.map((link) => [link.inventory_id, link]),
-  );
+
   return (
     <>
+      {current && ws && run && onOpenDeal && (
+        <StockWorkspace
+          demo={demo}
+          ws={ws}
+          run={run}
+          vehicle={current}
+          busy={busy}
+          onEdit={onEdit}
+          onOpenDeal={onOpenDeal}
+          onClose={() => selectStock(null)}
+        />
+      )}
+      {!!exceptions.length && (
+        <section className="panel">
+          <h3>Sold units missing a sale or disposition</h3>
+          {exceptions.map((v) => (
+            <button
+              className="btn small"
+              key={v.id}
+              onClick={() => selectStock(v.id)}
+            >
+              Stock {v.stock_number}
+            </button>
+          ))}
+        </section>
+      )}
       <div className="inventory-summary">
         <div>
           <span>In stock</span>
@@ -172,7 +259,14 @@ export function InventoryView({
       <section className="panel">
         <div className="inventory-toolbar">
           <div className="segmented">
-            {["in_stock", "pending", "sold", "archived", "all"].map((s) => (
+            {[
+              "in_stock",
+              "pending",
+              "sold",
+              "archived",
+              ...(canEdit && websiteConnected ? ["price_review"] : []),
+              "all",
+            ].map((s) => (
               <button
                 key={s}
                 className={filter === s ? "chosen" : ""}
@@ -213,8 +307,7 @@ export function InventoryView({
                     <td>
                       <button
                         className="name-button"
-                        disabled={!canEdit}
-                        onClick={() => onEdit(v)}
+                        onClick={() => (ws ? selectStock(v.id) : onEdit(v))}
                       >
                         {vehicleName(v)}
                       </button>
@@ -248,6 +341,7 @@ export function InventoryView({
                     {websiteConnected && canEdit && (
                       <WebsiteInventoryCell
                         vehicle={v}
+                        reviewLabel={reviewLabel(v)}
                         link={websiteById.get(v.id)}
                       />
                     )}
@@ -413,7 +507,10 @@ export function InventoryForm({
               value={status}
               onChange={(e) => setStatus(e.target.value as typeof status)}
             >
-              {["in_stock", "pending", "sold", "archived"].map((s) => (
+              {(existing?.status === "sold"
+                ? ["sold"]
+                : ["in_stock", "pending", "archived"]
+              ).map((s) => (
                 <option key={s} value={s}>
                   {s.replace("_", " ")}
                 </option>
@@ -444,6 +541,12 @@ export function InventoryForm({
                 max={1000000}
                 step=".01"
                 required
+                readOnly={key === "recon" && !!existing}
+                title={
+                  key === "recon" && existing
+                    ? "Post actual costs from the stock workspace."
+                    : undefined
+                }
                 value={v[key]}
                 onChange={(e) => setV({ ...v, [key]: e.target.value })}
               />
@@ -492,6 +595,7 @@ export function InventoryForm({
       {printing && existing && (
         <InventoryPrintMaterials
           vehicle={existing}
+          demo={demo}
           onClose={() => setPrinting(false)}
         />
       )}

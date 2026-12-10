@@ -47,7 +47,7 @@ import {
 } from "../lib/appraisals";
 import { vehicleName } from "../lib/vehicles";
 import { VinField } from "./VehicleFields";
-import { Empty } from "./ui";
+import { Empty, Modal } from "./ui";
 import { PrintDocument } from "./PrintDocument";
 
 type Props = {
@@ -265,7 +265,9 @@ export function Appraisals(props: Props) {
                 <div className="valuation-card-top">
                   <span className={`valuation-pill ${status}`}>
                     {r.history
-                      ? `Deal ${o?.status || "history"}`
+                      ? o
+                        ? `Deal ${o.status}`
+                        : "Acquired"
                       : a
                         ? statusLabel[a.status]
                         : "Not yet appraised"}
@@ -407,6 +409,10 @@ function AppraisalEditor({
   const [data, setData] = useState<AppraisalData>(() =>
     structuredClone(record?.data || newAppraisalData(o)),
   );
+  const [acquireKey, setAcquireKey] = useState<string | null>(null);
+  const acquired = ws.stock_entries?.find(
+    (e) => e.kind === "acquisition" && e.source_id === selection.id,
+  );
   const [source, setSource] = useState(selection.source),
     [revision, setRevision] = useState(record?.revision || 0);
   const [tab, setTab] = useState("vehicle"),
@@ -422,6 +428,7 @@ function AppraisalEditor({
     closed = !!o && ["sold", "lost"].includes(o.status);
   const editable =
     !closed &&
+    !acquired &&
     (manager ||
       (o
         ? o.assigned_to === myStaffId(ws)
@@ -1609,6 +1616,15 @@ function AppraisalEditor({
               >
                 Approve valuation
               </button>
+              {!o && record?.status === "valued" && (
+                <button
+                  className="btn valuation-primary"
+                  disabled={!saved || busy}
+                  onClick={() => setAcquireKey(crypto.randomUUID())}
+                >
+                  Acquire this vehicle
+                </button>
+              )}
               {o && (
                 <button
                   className="btn valuation-primary"
@@ -1642,6 +1658,13 @@ function AppraisalEditor({
               )}
             </div>
           )}
+          {acquired && (
+            <p className="valuation-reviewed">
+              Acquired · Stock{" "}
+              {ws.inventory.find((v) => v.id === acquired.inventory_id)
+                ?.stock_number ?? "on file"}
+            </p>
+          )}
           {record?.reviewed_at && (
             <p className="valuation-reviewed">
               <Check size={14} /> Approved by {record.reviewed_name} ·{" "}
@@ -1660,6 +1683,108 @@ function AppraisalEditor({
           )}
         </aside>
       </div>
+      {acquireKey && (
+        <Modal
+          title="Acquire this vehicle"
+          subtitle="Confirm actual cost and mileage. Estimated repairs carry forward to preparation."
+          onClose={() => setAcquireKey(null)}
+        >
+          <form
+            className="workflow-editor"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const f = new FormData(e.currentTarget);
+              const num = (k: string) => Number(f.get(k));
+              const r = await run(
+                {
+                  type: "acquire_appraisal",
+                  request_id: acquireKey,
+                  id: selection.id,
+                  revision,
+                  seller: String(f.get("seller")),
+                  seller_customer_id:
+                    String(f.get("sellerCustomer") ?? "") || null,
+                  stock_number: String(f.get("stock")),
+                  acquired_on: String(f.get("date")),
+                  purchase: num("purchase"),
+                  fees: num("fees"),
+                  mileage: num("miles"),
+                  price: num("price"),
+                },
+                "Appraisal acquired into inventory",
+              );
+              if (r.ok) setAcquireKey(null);
+              else
+                setError(
+                  "Could not acquire. Verify the VIN, stock number, vehicle details and date.",
+                );
+            }}
+          >
+            <p>
+              Approved offer {value(data.proposed_acv)} · projected retail{" "}
+              {value(data.target_value)}
+            </p>
+            <label>
+              Seller or auction name
+              <input name="seller" required maxLength={250} />
+            </label>
+            <label>
+              Link existing seller profile
+              <select name="sellerCustomer">
+                <option value="">No linked profile</option>
+                {ws.customers.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Stock number
+              <input name="stock" maxLength={40} required />
+            </label>
+            <label>
+              Purchase date
+              <input
+                name="date"
+                type="date"
+                required
+                defaultValue={dayKey()}
+                max={dayKey()}
+              />
+            </label>
+            {(
+              [
+                ["purchase", "Actual purchase price", data.proposed_acv],
+                [
+                  "fees",
+                  "Actual fees and transport",
+                  data.buyer_fee + data.transport + data.other_cost,
+                ],
+                ["miles", "Odometer", data.vehicle.mileage],
+                ["price", "Initial asking price", data.target_value],
+              ] as const
+            ).map(([name, label, val]) => (
+              <label key={name}>
+                {label}
+                <input
+                  type="number"
+                  name={name}
+                  required
+                  min="0"
+                  max={name === "miles" ? 2000000 : 1000000}
+                  step={name === "miles" ? 1 : 0.01}
+                  defaultValue={val ?? ""}
+                />
+              </label>
+            ))}
+            {error && <p role="alert">{error}</p>}
+            <button className="btn primary" disabled={busy}>
+              Confirm acquisition
+            </button>
+          </form>
+        </Modal>
+      )}
       {printing && (
         <PrintDocument onClose={() => setPrinting(false)}>
           <AppraisalPrint

@@ -63,7 +63,8 @@ export function SalesReports({
                 : "Stock / vehicle"}
           </th>
           <th>Opportunities</th>
-          <th>Contacted</th>
+          <th>Attempted</th>
+          <th>Reached</th>
           <th>Appointments</th>
           <th>Shows</th>
           <th>Sold</th>
@@ -76,6 +77,7 @@ export function SalesReports({
           <tr key={r.name}>
             <td>{r.name}</td>
             <td>{r.leads}</td>
+            <td>{r.attempted}</td>
             <td>{r.contacted}</td>
             <td>{r.appointments}</td>
             <td>{r.shows}</td>
@@ -98,7 +100,8 @@ export function SalesReports({
       [
         "Group",
         "Opportunities",
-        "Contacted",
+        "Attempted",
+        "Reached",
         "Appointments",
         "Shows",
         "Sold",
@@ -108,6 +111,7 @@ export function SalesReports({
       ...rows.map((r) => [
         r.name,
         r.leads,
+        r.attempted,
         r.contacted,
         r.appointments,
         r.shows,
@@ -200,7 +204,8 @@ export function SalesReports({
           <div className="sales-funnel">
             {[
               ["Opportunities", s.leads],
-              ["Contacted", s.contacted],
+              ["Attempted", s.attempted],
+              ["Reached", s.contacted],
               ["Appointments", s.appointments],
               ["Shows", s.shows],
               ["Sold", s.sold],
@@ -228,7 +233,7 @@ export function SalesReports({
             </span>
           </div>
           <p className="work-note">
-            First response counts logged calls and personal outbound messages.
+            First response counts staff call attempts and personal outbound messages. Reached counts connected calls or incoming customer messages.
             Automatic acknowledgments are excluded. These are opportunity
             cohorts, so a sale may occur after the selected date range. Older
             records only contribute milestones supported by their saved history.

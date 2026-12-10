@@ -16,6 +16,7 @@ export const managementTables = [
   "business_events",
   "commissions",
   "sales_events",
+  "stock_entries",
   "appraisals",
   "workflow_rules",
   "workflow_jobs",
@@ -84,6 +85,8 @@ export function restrictRecords<T extends Partial<Workspace>>(
       created_at,
     }),
   );
+  const ownedCustomers = new Set(result.customers?.filter(c => c.assigned_to === staffId).map(c => c.id));
+  result.match_results = result.match_results?.filter(r => ownedCustomers.has(r.customer_id));
   result.tasks = result.tasks?.filter((t) => t.assigned_to === staffId);
   result.sales = result.sales?.map((sale) => {
     const {

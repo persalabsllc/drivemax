@@ -225,6 +225,7 @@ export function AppointmentDialog({
   customer,
   opportunityId,
   initialDate,
+  requestedVisit,
   busy,
   error,
   run,
@@ -236,6 +237,7 @@ export function AppointmentDialog({
   customer?: Customer;
   opportunityId?: string | null;
   initialDate?: string;
+  requestedVisit?: string;
   busy: boolean;
   error: string;
   run: (p: Command, message?: string) => Promise<{ ok: boolean; id?: string }>;
@@ -252,15 +254,16 @@ export function AppointmentDialog({
     ),
     [search, setSearch] = useState(""),
     [localError, setLocalError] = useState(""),
-    [value, setValue] = useState(() =>
-      appointmentFormValue(
+    [value, setValue] = useState(() => {
+      const initial = appointmentFormValue(
         ws,
         existing,
         initialDate,
         ws.opportunities.find((o) => o.id === opportunityId)?.assigned_to ??
           customer?.assigned_to,
-      ),
-    );
+      );
+      return !existing && requestedVisit ? {...initial, time:"", description: requestedVisit} : initial;
+    });
   const readOnly =
     !!existing &&
     (!canEditAppointment(ws, existing) || !isOpenAppointment(existing));
@@ -434,7 +437,7 @@ export function AppointmentDialog({
               <span>
                 {existing
                   ? "Changes are recorded in customer history."
-                  : "Enabled email workflows send confirmations, changes and reminders. Text delivery is inactive."}
+                  : "Enabled email workflows send appointment confirmations, changes and reminders."}
               </span>
               <button className="btn primary" disabled={busy}>
                 {busy

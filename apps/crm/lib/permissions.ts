@@ -40,6 +40,7 @@ export const staffCommands = [
   "set_email_opt_out",
   "pause_customer_workflows",
   "save_deal_progress",
+  "set_buyer_match",
   "save_buyer_preferences",
   "save_title_amounts",
   "save_title_case",
@@ -66,6 +67,7 @@ export const staffCommands = [
   "complete_task",
 ] as const;
 export const financeCommands = [
+  "accept_deal_quote",
   "save_quote",
   "convert_quick_quote",
   "convert_quick_quote_existing",

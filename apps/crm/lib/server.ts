@@ -1,5 +1,6 @@
 import { restrictWorkspace } from "./workspace-permissions";
 import "server-only";
+import { smsConnection } from "./telnyx";
 import { createClient } from "@supabase/supabase-js";
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
@@ -92,40 +93,53 @@ export async function workspace(
   s: NonNullable<Awaited<ReturnType<typeof session>>>,
 ): Promise<Workspace> {
   const d = db();
-  const { data: org, error } = await d
-    .from("dmcrm_orgs")
-    .select("id,name,slug")
-    .eq("id", s.org_id)
-    .single();
-  if (error) throw new Error("Dealership unavailable");
-  // Attention can recover pending website inquiries. Finish those writes before
-  // reading the customer book so alerts and profiles arrive in the same response.
-  const alerts = await attention(s);
-  const workflowHealth = await d
-    .from("dmcrm_workflow_health")
-    .select("last_background_at")
-    .eq("org_id", s.org_id)
-    .maybeSingle();
-  const [records, websiteInventory, emailSettings, emailSignature, connection] =
-    await Promise.all([
-      readWorkspaceRecords(d, s),
-      d.rpc("dmcrm_inventory_website_state", {
-        p_org: s.org_id,
-        p_actor: s.user_id,
-      }),
-      d
-        .from("dmcrm_email_settings")
-        .select("*")
-        .eq("org_id", s.org_id)
-        .maybeSingle(),
-      d
-        .from("dmcrm_email_signatures")
-        .select("*")
-        .eq("org_id", s.org_id)
-        .eq("user_id", s.user_id)
-        .maybeSingle(),
-      emailConnection(s.org_id),
-    ]);
+  // Website intake recovery can add customer records. Wait for it only where
+  // the data depends on those writes; independent settings can load alongside it.
+  const feed = attention(s);
+  const manager = s.role === "owner" || s.role === "manager";
+  const [
+    orgResult,
+    alerts,
+    records,
+    websiteInventory,
+    emailSettings,
+    emailSignature,
+    connection,
+    workflowHealth,
+  ] = await Promise.all([
+    d.from("dmcrm_orgs").select("id,name,slug,staffed_hours,staffed_hours_revision").eq("id", s.org_id).single(),
+    feed,
+    feed.then(() => readWorkspaceRecords(d, s)),
+    manager
+      ? d.rpc("dmcrm_inventory_website_state", {
+          p_org: s.org_id,
+          p_actor: s.user_id,
+        })
+      : { data: [], error: null },
+    manager
+      ? d
+          .from("dmcrm_email_settings")
+          .select("*")
+          .eq("org_id", s.org_id)
+          .maybeSingle()
+      : { data: null, error: null },
+    d
+      .from("dmcrm_email_signatures")
+      .select("*")
+      .eq("org_id", s.org_id)
+      .eq("user_id", s.user_id)
+      .maybeSingle(),
+    emailConnection(s.org_id),
+    manager
+      ? d
+          .from("dmcrm_workflow_health")
+          .select("last_background_at")
+          .eq("org_id", s.org_id)
+          .maybeSingle()
+      : { data: null },
+  ]);
+  if (orgResult.error) throw new Error("Dealership unavailable");
+  const org = orgResult.data;
   if (websiteInventory.error)
     throw new Error("Website inventory status unavailable");
   if (emailSettings.error || emailSignature.error)
@@ -137,6 +151,7 @@ export async function workspace(
     email_settings: emailSettings.data ?? undefined,
     email_signature: emailSignature.data,
     email_connection: connection,
+    sms_connection: smsConnection(s.org_id),
     workflow_health: {
       last_run_at: workflowHealth.data?.last_background_at ?? null,
       scheduled: 0,
@@ -155,12 +170,19 @@ export async function workspace(
 export async function attention(
   s: NonNullable<Awaited<ReturnType<typeof session>>>,
 ) {
-  const [{data,error}, chats] = await Promise.all([
-    db().rpc("dmcrm_attention", {p_org:s.org_id,p_actor:s.user_id}),
-    db().rpc("dmcrm_chat_staff", {p_org:s.org_id,p_actor:s.user_id,p_action:"alerts",p_data:{}}),
+  const [{ data, error }, chats] = await Promise.all([
+    db().rpc("dmcrm_attention", { p_org: s.org_id, p_actor: s.user_id }),
+    db().rpc("dmcrm_chat_alerts_and_waiting", {p_org:s.org_id,p_actor:s.user_id}),
   ]);
   if (error) throw new Error("Attention feed unavailable");
   const feed = data as import("./attention").AttentionFeed;
-  const items = chats.error ? [] : chats.data as import("./attention").AttentionItem[];
-  return {...feed, items:[...items,...feed.items], total:feed.total+items.length};
+  const items = chats.error
+    ? []
+    : (chats.data.alerts as import("./attention").AttentionItem[]);
+  return {
+    ...feed,
+    waitingChats:chats.error?[]:(chats.data.waiting as import("./attention").AttentionItem[]),
+    items: [...items, ...feed.items],
+    total: feed.total + items.length,
+  };
 }

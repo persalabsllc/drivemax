@@ -28,8 +28,8 @@ export function IntegrationSettings({ws,demo}:{ws:Workspace;demo:boolean}) {
         {status?.facebook.last_received_at && <small>Last received: {new Date(status.facebook.last_received_at).toLocaleString("en-US",{timeZone:"America/New_York"})}</small>}
         <p className="ops-help">Connect the business Page in Meta, then test with a real vehicle inquiry. Personal Marketplace messages are separate.</p>
       </article>
-      <article><MessageSquare size={22}/><h3>Telnyx SMS</h3><strong>{demo?"Demo":"Setup pending"}</strong>
-        <p>Customer texting and employee text alerts are next. Existing drafts remain saved until the sending number and Telnyx connection are activated.</p></article>
+      <article><MessageSquare size={22}/><h3>Telnyx SMS</h3><strong>{demo?"Demo":status?.sms.connected?"Configured":"Setup pending"}</strong>
+        <p>Customer texts use your messaging profile, verified number and signed delivery callbacks. The composer retains drafts when the connection is unavailable.</p></article>
     </div>
   </section>;
 }

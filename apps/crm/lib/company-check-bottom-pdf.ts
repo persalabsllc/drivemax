@@ -49,7 +49,7 @@ export async function buildBlankBottomCheckPdf(check: PrintableCheck, layout: Ch
     text(checkBrand.company, 155, s + 16, 230, 10, true);
     text(checkBrand.address, 155, s + 31, 230, 8.5);
     text(`${checkBrand.city}  |  ${checkBrand.phone}`, 155, s + 44, 240, 8);
-    text(i === 0 ? "PAYEE REMITTANCE" : "COMPANY RECORD", 420, s + 16, 160, 9, true);
+    text(i === 0 ? "COMPANY RECORD" : "PAYEE REMITTANCE", 420, s + 16, 160, 9, true);
     text(`CHECK ${number}  |  ${date}`, 420, s + 33, 160, 9);
     text(sample ? "VOID PREVIEW" : `ACCOUNT ENDING ${check.account_last4}`, 420, s + 48, 160, 8, true, muted);
     line(32, s + 74, 580);

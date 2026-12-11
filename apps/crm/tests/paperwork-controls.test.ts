@@ -125,15 +125,20 @@ test("paperwork migration enforces received serials, frozen Guide and optimistic
       ).rows[0].guide_terms.warranty,
       "as_is",
     );
+    const dt = (
+      await pg.query<{ today: string }>(
+        "select (now() at time zone 'America/New_York')::date::text today",
+      )
+    ).rows[0].today;
     const serial = "QA00001";
     await pg.query(
-      "select dmcrm_tag_stock_action($1,$2,'receive',$3::text[],current_date,'book')",
-      [org, owner, [serial]],
+      "select dmcrm_tag_stock_action($1,$2,'receive',$3::text[],$4,'book')",
+      [org, owner, [serial], dt],
     );
     await assert.rejects(
       pg.query(
-        "select dmcrm_tag_stock_action($1,$2,'receive',$3::text[],current_date,'repeat')",
-        [org, owner, [serial]],
+        "select dmcrm_tag_stock_action($1,$2,'receive',$3::text[],$4,'repeat')",
+        [org, owner, [serial], dt],
       ),
     );
     const oid = randomUUID();
@@ -154,11 +159,6 @@ test("paperwork migration enforces received serials, frozen Guide and optimistic
         [oid],
       )
     ).rows[0];
-    const dt = (
-      await pg.query<{ today: string }>(
-        "select (now() at time zone 'America/New_York')::date::text today",
-      )
-    ).rows[0].today;
     const values = {
       status: "complete",
       checklist: Object.fromEntries(

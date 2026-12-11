@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import "./customer-quote.css";
 import "./operations.css";
 import "./appointments.css";
 import "./fi-menu.css";
@@ -20,6 +21,7 @@ import "./business.css";
 import "./management.css";
 import "./signin.css";
 import "./desking-profit.css";
+import "./desk-agreement.css";
 import "./lender-finance.css";
 import "./protection.css";
 import "./protection-pricing.css";
@@ -29,6 +31,8 @@ import "./customer-gallery.css";
 import "./company-checks.css";
 import "./payments.css";
 import "./workspace-navigation.css";
+import "./desk-shell.css";
+import "./desk-pencil.css";
 export const metadata: Metadata = {
   title: "Drive Max CRM",
   applicationName: "Drive Max CRM",

@@ -28,7 +28,7 @@ export function QuickQuote({
   busy: boolean;
   error: string;
   demo: boolean;
-  onComplete: (id: string) => void;
+  onComplete: (id: string, opportunityId?: string) => void;
   onClose: () => void;
   onClearError: () => void;
   onPrint: (quote: PrintableQuote) => void;
@@ -37,12 +37,18 @@ export function QuickQuote({
       Command,
       { type: "convert_quick_quote" | "convert_quick_quote_existing" }
     >,
-  ) => Promise<{ ok: boolean; id?: string }>;
+  ) => Promise<{ ok: boolean; id?: string; opportunityId?: string }>;
 }) {
+  const convertedOpportunity = useRef<string | undefined>(undefined);
   const clearDraft = useRef<(() => Promise<boolean>) | null>(null);
   const [conversion, setConversion] = useState<QuickQuoteInput | null>(null);
   const [id, setId] = useState(() => crypto.randomUUID());
   const [revision, setRevision] = useState(0);
+  async function convert(command: Parameters<typeof onCreate>[0]) {
+    const result = await onCreate(command);
+    if (result.ok) convertedOpportunity.current = result.opportunityId;
+    return result;
+  }
   return (
     <section className="panel quick-quote-panel">
       <div className="quick-quote-toolbar">
@@ -101,12 +107,12 @@ export function QuickQuote({
             demo={demo}
             onComplete={(id) => {
               void clearDraft.current?.();
-              onComplete(id);
+              onComplete(id, convertedOpportunity.current);
             }}
             existing={null}
             purpose="quick_quote"
             onUseExisting={(customerId, source) =>
-              onCreate({
+              convert({
                 type: "convert_quick_quote_existing",
                 id,
                 customer_id: customerId,
@@ -118,7 +124,7 @@ export function QuickQuote({
             busy={busy}
             error={error}
             submit={async (customer) => {
-              return await onCreate({
+              return await convert({
                 type: "convert_quick_quote",
                 id,
                 customer,

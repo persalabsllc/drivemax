@@ -133,7 +133,7 @@ const navGroups = [
   { name: "Reports", items: [["Sales reports", Target], ["Management reports", LayoutDashboard], ["Website activity", TrendingUp], ["Customer gallery", Camera]] },
 ] as const;
 const recordParam: Partial<Record<View,string>> = {"Money owed":"opportunity",Payments:"payment",Inventory:"stock","Title Clerk":"case",Service:"order","Website chat":"thread"};
-const routeFields = ["view", "customer", "opportunity", "tab", "case", "stock", "order", "thread", "payment", "focus", "owner", "stage", "list"];
+const routeFields = ["view", "customer", "opportunity", "tab", "desk", "case", "stock", "order", "thread", "payment", "focus", "owner", "stage", "list"];
 const time = (d: string) =>
   new Date(d).toLocaleTimeString("en-US", {
     hour: "numeric",
@@ -234,8 +234,24 @@ export default function CRM({
       const customerId = params.get("customer"), hasCustomer = data.customers.some(c => c.id === customerId);
       setSelected(hasCustomer ? customerId : null);
       const opportunity = params.get("opportunity");
-      setSelectedOpp(hasCustomer && data.opportunities.some(o=>o.id===opportunity && o.customer_id===customerId) ? opportunity : null);
-      setProfileTab(readProfileTab(params.get("tab"),data.member.role)); setProfileNewOpportunity(false);
+      const customerDeals = hasCustomer ? data.opportunities.filter(o => o.customer_id === customerId) : [];
+      let resolvedOpportunity = customerDeals.find(o => o.id === opportunity)?.id ?? null;
+      const tab = readProfileTab(params.get("tab"), data.member.role);
+      if (tab === "Desking" && !opportunity) {
+        const deals = customerDeals.sort((a, b) => b.created_at.localeCompare(a.created_at));
+        resolvedOpportunity = (deals.find(opportunityOpen) ?? deals[0])?.id ?? null;
+      }
+      setSelectedOpp(resolvedOpportunity);
+      const safeTab = tab === "Desking" && !resolvedOpportunity ? "Activity" : tab;
+      setProfileTab(safeTab);
+      if (params.get("tab")?.toLowerCase() === "desking") {
+        if (resolvedOpportunity) params.set("opportunity", resolvedOpportunity); else params.delete("opportunity");
+        if (safeTab !== "Desking") { params.delete("tab"); params.delete("desk"); }
+        const url = new URL(window.location.href);
+        url.search = params.toString();
+        if (url.href !== window.location.href) window.history.replaceState(window.history.state, "", url);
+      }
+      setProfileNewOpportunity(false);
       setProfileVersion(n=>n+1); setQuickQuoteOpen(false); setMobileNav(false); setModal(null);
       setAppointmentDialog(null); setAttentionTask(null); setAttentionCompose(null); setPrintData(null);
     }
@@ -307,10 +323,15 @@ export default function CRM({
   );
   const findCustomer = (id: string | null) =>
     ws.customers.find((c) => c.id === id);
-  function writeRoute(params: URLSearchParams, replace = false, profileEntry = false) {
+  function writeRoute(
+    params: URLSearchParams,
+    replace = false,
+    profileEntry = false,
+    deskState: {crmDeskEntry?: boolean; crmDeskTrigger?: "pencil" | "menu"} = {},
+  ) {
     const url = new URL(window.location.href); url.search = params.toString();
     if (url.href === window.location.href) return;
-    const state = {crmProfileEntry:profileEntry};
+    const state = {crmProfileEntry:profileEntry, ...deskState};
     if (replace) window.history.replaceState(state, "", url); else window.history.pushState(state, "", url);
   }
   function navigate(v:View,id?:string) {
@@ -342,12 +363,40 @@ export default function CRM({
     if(list) params.set("list",list); else params.delete("list");
     writeRoute(params,!list);
   }
-  function profileRoute(id:string, opportunityId:string|null, tab:ProfileTab, replace=false) {
-    const params=new URLSearchParams(window.location.search);
-    params.set("customer",id);
-    if(opportunityId) params.set("opportunity",opportunityId); else params.delete("opportunity");
-    if(tab==="Activity") params.delete("tab"); else params.set("tab",tab.toLowerCase());
-    writeRoute(params,replace,replace ? Boolean(window.history.state?.crmProfileEntry) : true);
+  function profileRoute(id: string, opportunityId: string | null, tab: ProfileTab, replace = false, deskMenu = false) {
+    const params = new URLSearchParams(window.location.search);
+    const fromProfile = replace && tab === "Desking" && params.get("tab") !== "desking" && params.get("customer") === id;
+    const previous = window.history.state;
+    params.set("customer", id);
+    if (opportunityId) params.set("opportunity", opportunityId); else params.delete("opportunity");
+
+    if (fromProfile) {
+      // Keep the exact deal and launcher on the entry that browser Back restores.
+      window.history.replaceState(
+        {...previous, crmDeskTrigger: deskMenu ? "menu" : "pencil"},
+        "",
+        window.location.pathname + "?" + params.toString() + window.location.hash,
+      );
+    }
+    if (tab === "Activity") params.delete("tab"); else params.set("tab", tab.toLowerCase());
+    if (tab === "Desking" && deskMenu) params.set("desk", "fi-menu"); else params.delete("desk");
+    writeRoute(
+      params,
+      replace && !fromProfile,
+      replace && !fromProfile ? Boolean(previous?.crmProfileEntry) : true,
+      {crmDeskEntry: fromProfile || (replace && tab === "Desking" && Boolean(previous?.crmDeskEntry))},
+    );
+  }
+  function backToCustomer(id: string, opportunityId: string) {
+    if (window.history.state?.crmDeskEntry) {
+      window.history.back();
+      return;
+    }
+    // A saved proposal or a bookmarked desk may have no customer entry behind it.
+    profileRoute(id, opportunityId, "Activity", true);
+    setSelectedOpp(opportunityId);
+    setProfileTab("Activity");
+    setProfileVersion(version => version + 1);
   }
   function openCustomerId(id:string, opportunityId:string|null=null, tab:ProfileTab="Activity") {
     const safeTab=readProfileTab(tab,ws.member.role);
@@ -360,7 +409,7 @@ export default function CRM({
   }
   function closeCustomer() {
     if(window.history.state?.crmProfileEntry) { window.history.back(); return; }
-    const params=new URLSearchParams(window.location.search); params.delete("customer"); params.delete("opportunity"); params.delete("tab");
+    const params=new URLSearchParams(window.location.search); params.delete("customer"); params.delete("opportunity"); params.delete("tab"); params.delete("desk");
     writeRoute(params,true); setSelected(null);
   }
   function openHit(hit:SearchHit) {
@@ -374,6 +423,7 @@ export default function CRM({
     try {
       let id: string | undefined;
       let revision: number | undefined;
+      let opportunityId: string | undefined;
       if (demo) {
         const next = restrictWorkspace(demoCommand(ws, command));
         setWs(next);
@@ -388,8 +438,13 @@ export default function CRM({
         if (
           command.type === "convert_quick_quote" ||
           command.type === "convert_quick_quote_existing"
-        )
-          id = next.quick_quote_conversions?.[command.id]?.customer_id;
+        ) {
+          const conversion = next.quick_quote_conversions?.[command.id];
+          id = conversion?.customer_id;
+          opportunityId = conversion?.opportunity_id;
+        }
+        if (command.type === "save_quote")
+          id = next.quotes.find(q => q.opportunity_id === command.opportunity_id)?.id;
         if (command.type === "create_opportunity")
           id = next.opportunities[0].id;
         if (
@@ -402,6 +457,7 @@ export default function CRM({
       } else {
         const result = await workspaceSave(command, ws);
         id = result.id;
+        opportunityId = result.opportunityId;
         try {
           const update = await getWorkspaceUpdate(result.refresh, ws);
           setWs(previous => update.full ?? {...previous, ...update.patch});
@@ -413,7 +469,7 @@ export default function CRM({
       }
       setToast(message);
       setTimeout(() => setToast(""), 4000);
-      return { ok: true, id, revision };
+      return { ok: true, id, revision, opportunityId };
     } catch (e) {
       setError(
         e instanceof Error ? e.message : "Could not save. Please try again.",
@@ -1185,10 +1241,10 @@ export default function CRM({
                     );
                     return result;
                   }}
-                  onComplete={(id) => {
+                  onComplete={(id, opportunityId) => {
                     setQuickQuoteOpen(false);
                     setPrintData(null);
-                    openCustomerId(id,null,"Desking");
+                    openCustomerId(id, opportunityId ?? null, opportunityId ? "Desking" : "Activity");
                     setNote("");
                   }}
                 />
@@ -1230,7 +1286,7 @@ export default function CRM({
                                         if (c) {
                                           openCustomer(
                                             c,
-                                            q.opportunity_id ?? null, "Desking",
+                                            q.opportunity_id ?? null, q.opportunity_id ? "Desking" : "Activity",
                                           );
                                         }
                                       }}
@@ -1515,7 +1571,8 @@ export default function CRM({
           error={error}
           run={run}
           onClose={closeCustomer}
-          onNavigate={(tab,id)=>profileRoute(customer.id,id,readProfileTab(tab,ws.member.role),true)}
+          onNavigate={(tab, id, deskMenu) => profileRoute(customer.id, id, readProfileTab(tab, ws.member.role), true, deskMenu)}
+          onBackToCustomer={id => backToCustomer(customer.id, id)}
           onRefresh={refresh}
           onOpenCustomer={openCustomer}
           onPrintQuote={(c, q) => print(c, q)}

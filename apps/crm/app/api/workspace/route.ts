@@ -233,7 +233,16 @@ export async function POST(req: NextRequest) {
           : Promise.resolve(true),
       ]);
     });
-    if (requestId) return json({id, committed:true, refresh:refreshAfterCommand(parsed.data.type)});
+    if (requestId) {
+      let opportunityId: string | undefined;
+      if (command.type === "convert_quick_quote" || command.type === "convert_quick_quote_existing") {
+        const {data} = await db().from("dmcrm_quick_quote_conversions")
+          .select("opportunity_id").eq("id", command.id).eq("org_id", s.org_id)
+          .eq("actor", s.user_id).eq("customer_id", id).maybeSingle();
+        opportunityId = data?.opportunity_id;
+      }
+      return json({id, opportunityId, committed: true, refresh: refreshAfterCommand(command.type)});
+    }
     // Preserve the response expected by older browser tabs.
     try { return json({id, workspace:await workspace(s)}); }
     catch { return json({id, committed:true,error:"Saved. Refresh the page to see the updated record."}, 503); }

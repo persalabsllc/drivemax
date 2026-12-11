@@ -1,10 +1,18 @@
 "use client";
+import { createPortal } from "react-dom";
+import { DeskPaymentOptions } from "./DeskPaymentOptions";
+import { DeskCustomerPresentation } from "./DeskCustomerPresentation";
+import {
+  DeskProposalAgreement,
+  SigningProposalButton,
+} from "./DeskProposalAgreement";
 import type { ProductPricing } from "../lib/protection-pricing";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   Printer,
-  Car,
-  ArrowLeftRight,
+  ChevronDown,
+  FileText,
+  Monitor,
   Save,
   Mail,
   MessageSquare,
@@ -28,19 +36,21 @@ import {
   type PrintableQuote,
   defaultQuote,
   quickQuoteSchema,
+  quoteSchema,
   quoteMath,
   dayKey,
   fullMoney,
   opportunityOpen,
 } from "../lib/model";
 import { useDeskDraft } from "./useDeskDraft";
+import { proposalLabel, workingDeskProposal } from "../lib/desk-versions";
 import {
-  canAgree,
   currentVehicleQuote,
+  currentTrade,
   reviewedTax,
   taxBasis,
 } from "../lib/deal-jacket";
-import { highwayUseTax, financePayment } from "../lib/finance";
+import { highwayUseTax } from "../lib/finance";
 import { type InventoryVehicle, vehicleName } from "../lib/vehicles";
 import { VehicleFacts } from "./VehicleFields";
 import { DeskingProfit } from "./DeskingProfit";
@@ -62,8 +72,13 @@ import {
 type DeskingProps = {
   inventory: InventoryVehicle[];
   draftScope?: string;
+  workingQuoteId?: string | null;
   persistDraft?: boolean;
   onReview?: () => void;
+  onOpenPencil?: (q: Quote) => void;
+  onPrepareSigning?: () => void;
+  onMenuChange?: (open: boolean) => void;
+  actionSlot?: HTMLElement | null;
   openMenuRequest?: number;
   onMenuHandled?: () => void;
   onAccept?: (q: Quote) => Promise<{ ok: boolean }>;
@@ -105,8 +120,13 @@ export function Desking({
   customer,
   opportunity,
   draftScope = "",
+  workingQuoteId,
   persistDraft = false,
   onReview,
+  onOpenPencil,
+  onPrepareSigning,
+  onMenuChange,
+  actionSlot,
   onAccept,
   onDraftReady,
   openMenuRequest = 0,
@@ -125,6 +145,14 @@ export function Desking({
   protection,
   pricing,
 }: DeskingProps) {
+  const [view, setView] = useState<"pencil" | "history">("pencil");
+  const [presentation, setPresentation] = useState<{
+    quote: PrintableQuote;
+    print: boolean;
+  } | null>(null);
+  const formId = useId();
+  const summaryRef = useRef<HTMLElement>(null);
+  const feesRef = useRef<HTMLDetailsElement>(null);
   const [productsOpen, setProductsOpen] = useState(false);
   const [lenderOpen, setLenderOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -137,23 +165,14 @@ export function Desking({
   const form = useRef<HTMLFormElement>(null);
   const saved = quotes
       .filter((q) => q.opportunity_id === opportunity?.id)
-      .sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id)),
+      .sort(
+        (a, b) =>
+          b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id),
+      ),
     readOnly = opportunity ? !opportunityOpen(opportunity) : false,
-    latest = readOnly
-      ? (opportunity?.sale_snapshot?.quote ?? undefined)
-      : (saved.find(
-          (q) =>
-            q.id === opportunity?.agreed_quote_id &&
-            currentVehicleQuote(opportunity!, q),
-        ) ??
-        saved.find(
-          (q) =>
-            (q.inventory_id ?? null) === opportunity?.inventory_id &&
-            (!!opportunity?.inventory_id ||
-              q.vehicle === opportunity?.vehicle_interest),
-        ));
+    latest = workingDeskProposal(opportunity, saved, workingQuoteId);
   const startingVehicle = readOnly
-    ? opportunity?.vehicle_details
+    ? (latest?.vehicle_details ?? opportunity?.vehicle_details)
     : (inventory.find((v) => v.id === opportunity?.inventory_id) ??
       opportunity?.vehicle_details);
   const recovery = useDeskDraft(
@@ -172,7 +191,9 @@ export function Desking({
       draft: deskingDraft(
         quick
           ? { ...defaultQuote }
-          : deskingDefaults(customer!, readOnly ? [] : inventory, latest),
+          : readOnly && latest
+            ? latest.values
+            : deskingDefaults(customer!, inventory, latest),
         !!latest,
       ),
       description: startingVehicle
@@ -186,21 +207,29 @@ export function Desking({
   const setDraft = (draft: QuoteValues) => recovery.change({ draft });
   const setDescription = (description: string) =>
     recovery.change({ description });
-  const setQuickInventory = (quickInventory: string) =>
-    recovery.change({ quickInventory });
   if (onDraftReady) onDraftReady.current = recovery.clear;
   const vehicle = quick
     ? inventory.find((v) => v.id === quickInventory)
     : startingVehicle;
   const taxReady = reviewedTax(draft);
+  useEffect(() => {
+    if (!readOnly && !taxReady && feesRef.current) feesRef.current.open = true;
+  }, [taxReady, readOnly, view, recovery.loading]);
   const taxMessage =
     "Review the saved tax estimate or confirm a current tax override before saving or presenting.";
   useEffect(() => {
     if (!openMenuRequest || recovery.loading) return;
-    if (!readOnly && !taxReady) setLocalError(taxMessage);
-    else if (readOnly && !latest?.values.fiMenu)
+    setView("pencil");
+    if (!readOnly && !taxReady) {
+      setLocalError(taxMessage);
+      onMenuChange?.(false);
+    } else if (readOnly && !latest?.values.fiMenu) {
       setLocalError("No saved F&I presentation for this deal.");
-    else setMenuOpen(true);
+      onMenuChange?.(false);
+    } else {
+      setMenuOpen(true);
+      onMenuChange?.(true);
+    }
     onMenuHandled?.();
   }, [
     openMenuRequest,
@@ -210,31 +239,47 @@ export function Desking({
     taxMessage,
     latest,
     onMenuHandled,
+    onMenuChange,
   ]);
   const terms = draft.financeOptions!,
     downs = draft.downPayments!,
     selectedRow = draft.selectedOption ?? 2,
     selectedCol = draft.selectedDown ?? 0;
-  const values: QuoteValues = readOnly
-    ? selectedDeskingValues(draft)
-    : {
-        ...selectedDeskingValues(draft),
-        customerPresentation: 2,
-        showAPR: true,
-      };
+  const values: QuoteValues =
+    readOnly && latest
+      ? latest.values
+      : {
+          ...selectedDeskingValues(draft),
+          customerPresentation: 2,
+          showAPR: true,
+        };
   const totals = quoteMath(values);
-  const currentQuote: PrintableQuote = {
-    vehicle: description,
-    values: { ...values, tax: totals.tax },
-    created_at: new Date().toISOString(),
-    vehicle_details: vehicle ?? null,
-    snapshot_version: 1,
-    trade_snapshot: customer?.trade ?? null,
-  };
+  const currentQuote: PrintableQuote =
+    readOnly && latest
+      ? latest
+      : {
+          vehicle: description,
+          values: { ...values, tax: totals.tax },
+          created_at: new Date().toISOString(),
+          vehicle_details: vehicle ?? null,
+          snapshot_version: 1,
+          trade_snapshot: customer?.trade
+            ? {
+                ...customer.trade,
+                allowance: values.tradeAllowance,
+                acv: values.acv,
+                payoff: values.payoff,
+              }
+            : null,
+        };
   const acceptanceCurrent =
     latest &&
     fiSelectionMatches(latest.values) &&
     fiPresentationKey(latest.values) === fiPresentationKey(currentQuote.values);
+  const canIssueFromPencil =
+    !!acceptanceCurrent &&
+    (!opportunity?.agreed_quote_id ||
+      opportunity.agreed_quote_id === latest?.id);
   function quickAction(action: "onPrint" | "onCreate") {
     if (!quick || !form.current?.reportValidity()) return;
     if (!taxReady) {
@@ -264,6 +309,42 @@ export function Desking({
     setLocalError("");
     quick[action](result.data);
   }
+  function checkFigures() {
+    if (!taxReady) {
+      if (feesRef.current) feesRef.current.open = true;
+      setLocalError(taxMessage);
+      return false;
+    }
+    if (form.current && !form.current.reportValidity()) return false;
+    const parsed = quoteSchema.safeParse(currentQuote.values);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      setLocalError(
+        issue
+          ? [issue.path.join(" · "), issue.message].filter(Boolean).join(" — ")
+          : "Review the deal figures.",
+      );
+      return false;
+    }
+    setLocalError("");
+    return true;
+  }
+
+  function present(print: boolean) {
+    if (readOnly && latest) {
+      setPresentation({ quote: latest, print });
+      return;
+    }
+    if (!checkFigures()) return;
+    setPresentation({ quote: currentQuote, print });
+  }
+
+  function openMenu() {
+    if (!readOnly && !checkFigures()) return;
+    setMenuOpen(true);
+    onMenuChange?.(true);
+  }
+
   const field = (
     key: keyof QuoteValues,
     label: string,
@@ -278,6 +359,7 @@ export function Desking({
         min={min}
         max={max}
         step={step}
+        inputMode="decimal"
         value={String(draft[key] ?? 0)}
         required
         readOnly={readOnly}
@@ -291,19 +373,65 @@ export function Desking({
       />
     </label>
   );
-  if (readOnly && !latest) {
+  const presentationActions = (
+    <div className="pencil-present-actions">
+      <button
+        type="button"
+        className="btn small"
+        disabled={busy || recovery.loading}
+        onClick={() => present(false)}
+      >
+        <Monitor size={15} />
+        Present
+      </button>
+      <button
+        type="button"
+        className="btn small"
+        disabled={busy || recovery.loading}
+        onClick={() => present(true)}
+      >
+        <Printer size={15} />
+        Print
+      </button>
+    </div>
+  );
+  if (readOnly && !latest && view === "pencil") {
     return (
       <section className="profile-body desking">
         <h3>Closed deal figures</h3>
         <p>
-          This sale has no saved electronic proposal. Use the signed deal
-          documents for its final figures.
+          {opportunity?.status === "sold"
+            ? "The sale closed without an electronic signing proposal. Refer to the signed documents for its final figures."
+            : "This opportunity closed without a signing proposal."}
         </p>
+        {saved.length > 0 && (
+          <button
+            type="button"
+            className="btn"
+            onClick={() => setView("history")}
+          >
+            Proposal history ({saved.length})
+          </button>
+        )}
+        {opportunity?.status === "sold" && onPrepareSigning && (
+          <button type="button" className="btn" onClick={onPrepareSigning}>
+            Prepare signing documents
+          </button>
+        )}
       </section>
     );
   }
   return (
-    <div className="profile-body desking">
+    <div className="profile-body desking desk-pencil">
+      {presentation && (
+        <DeskCustomerPresentation
+          customer={customer ?? null}
+          quote={presentation.quote}
+          dealership={dealership}
+          printOnOpen={presentation.print}
+          onClose={() => setPresentation(null)}
+        />
+      )}
       {lenderOpen && canViewProfit && (
         <LenderFinance
           values={values}
@@ -356,11 +484,14 @@ export function Desking({
                 {...protection}
                 busy={busy}
                 quote={latest}
-                current
+                current={canIssueFromPencil}
               />
             ) : undefined
           }
-          onClose={() => setMenuOpen(false)}
+          onClose={() => {
+            setMenuOpen(false);
+            onMenuChange?.(false);
+          }}
           onSave={async (menu, choice) => {
             if (!onSave || !opportunity || !taxReady) return { ok: false };
             const next =
@@ -386,14 +517,6 @@ export function Desking({
           }}
         />
       )}
-      {!menuOpen && protection && latest && (
-        <ProtectionFromQuote
-          {...protection}
-          busy={busy}
-          quote={latest}
-          current={!!acceptanceCurrent}
-        />
-      )}
       {menuPrint && (
         <PrintDocument
           landscape={!menuPrint.acceptance}
@@ -407,709 +530,30 @@ export function Desking({
           />
         </PrintDocument>
       )}
-      <div className="desk-section-head">
-        <div>
-          <span className="eyebrow">
-            {quick
-              ? "NO CUSTOMER REQUIRED"
-              : readOnly
-                ? "COMPLETED OPPORTUNITY"
-                : "WORK THE DEAL"}
-          </span>
-          <h3>{quick ? "Quick quote" : "Desking"}</h3>
-        </div>
-        {!readOnly && !quick && (
-          <button className="btn small" onClick={onEdit}>
-            Change vehicle / trade
-          </button>
-        )}
-      </div>
-      {quick && (
-        <div className="quick-quote-vehicle">
-          <label>
-            Inventory vehicle (optional)
-            <select
-              aria-label="Quick quote inventory vehicle"
-              value={quickInventory}
-              onChange={(e) => {
-                const selected = inventory.find((v) => v.id === e.target.value);
-                setQuickInventory(e.target.value);
-                setDescription(selected ? vehicleName(selected) : "");
-                if (selected) setDraft({ ...draft, price: selected.price });
-                setLocalError("");
-              }}
-            >
-              <option value="">Manual price · no vehicle selected</option>
-              {inventory
-                .filter(
-                  (v) => v.status === "in_stock" || v.id === quickInventory,
-                )
-                .map((v) => (
-                  <option
-                    key={v.id}
-                    value={v.id}
-                    disabled={v.status !== "in_stock"}
-                  >
-                    {v.stock_number} · {vehicleName(v)} · {fullMoney(v.price)}
-                    {v.status === "in_stock" ? "" : " · unavailable"}
-                  </option>
-                ))}
-            </select>
-          </label>
-          <p className="ops-help">
-            Enter a price below, or select a vehicle to start with its asking
-            price. Selecting a vehicle does not reserve it.
-          </p>
-        </div>
-      )}
-      {vehicle && (
-        <div className="desk-stock">
-          <div className="desk-stock-title">
-            <Car size={19} />
-            <div>
-              <strong>
-                {vehicleName(vehicle) || opportunity?.vehicle_interest}
-              </strong>
-              <span>
-                {vehicle.vin || "Manual vehicle"} ·{" "}
-                {readOnly
-                  ? "Recorded at closing"
-                  : quickInventory || opportunity?.inventory_id
-                    ? "Linked inventory"
-                    : "Manual vehicle"}
-              </span>
-            </div>
-          </div>
-          <VehicleFacts
-            vehicle={vehicle}
-            today={
-              readOnly
-                ? (opportunity!.sold_on ?? dayKey(opportunity!.closed_at!))
-                : dayKey()
-            }
-            compact
-          />
-        </div>
-      )}
-      {readOnly && (
-        <p className="history-notice">
-          This opportunity is closed. Create a new opportunity for the next
-          purchase. Saved proposals and paperwork remain available below.
-        </p>
-      )}
-      <form
-        ref={form}
-        aria-busy={recovery.loading}
-        onSubmit={async (e) => {
-          e.preventDefault();
-          if (quick || !customer || !opportunity || !onSave) return;
-          if (!taxReady) {
-            setLocalError(taxMessage);
-            return;
-          }
-          const result = await onSave({
-            type: "save_quote",
-            expected_opportunity_updated_at: opportunity.updated_at,
-            customer_id: customer.id,
-            opportunity_id: opportunity.id,
-            vehicle: description,
-            values: { ...values, tax: totals.tax },
-          });
-          if (result.ok) {
-            setLocalError("");
-            void recovery.clear();
-          }
-        }}
-      >
-        {recovery.loading && <p role="status">Loading working draft…</p>}
-        <fieldset className="desk-work-fields" disabled={recovery.loading}>
-          {!readOnly && (
-            <div className="desk-working-bar">
-              {vehicle && (
-                <div>
-                  <small>Stock {vehicle.stock_number || "unassigned"}</small>
-                  <strong>{vehicle.vin || "VIN needed"}</strong>
-                </div>
-              )}
-              <div>
-                <small>Out-the-door after trade/payoff</small>
-                <strong>{fullMoney(totals.total)}</strong>
-              </div>
-              <div>
-                <small>Down / deposit</small>
-                <strong>{fullMoney(values.downPayment)}</strong>
-              </div>
-              <div>
-                <small>
-                  {values.mode === "cash" ? "Remaining" : "Selected payment"}
-                </small>
-                <strong>
-                  {fullMoney(
-                    values.mode === "cash" ? totals.balance : totals.payment,
-                  )}
-                  {values.mode !== "cash" && "/mo"}
-                </strong>
-              </div>
-              {values.mode !== "cash" && (
-                <div>
-                  <small>Balance · term / APR</small>
-                  <strong>
-                    {fullMoney(totals.balance)} · {values.months} mo /{" "}
-                    {values.apr}%
-                  </strong>
-                </div>
-              )}
-              {!!(values.tradeAllowance || values.payoff) && (
-                <div>
-                  <small>Trade / payoff</small>
-                  <strong>
-                    {fullMoney(values.tradeAllowance)} /{" "}
-                    {fullMoney(values.payoff)}
-                  </strong>
-                </div>
-              )}
-              <small role="status">
-                {recovery.status ||
-                  (quick ? "Quick estimate" : "Saved figures")}
-              </small>
-              {!quick && (
-                <button className="btn small" disabled={busy}>
-                  Save proposal
-                </button>
-              )}
-            </div>
-          )}
-          {localError && !quick && (
-            <p className="form-error" role="alert">
-              {localError}
-            </p>
-          )}
-          <div className="deal-mode" role="group" aria-label="Purchase type">
-            {(["cash", "finance"] as const).map((mode) => (
-              <button
-                type="button"
-                key={mode}
-                className={draft.mode === mode ? "selected" : ""}
-                disabled={readOnly}
-                onClick={() => setDraft({ ...draft, mode })}
-              >
-                {mode === "cash" ? "Cash purchase" : "Finance purchase"}
-                <strong>
-                  {mode === "cash"
-                    ? fullMoney(totals.total)
-                    : fullMoney(totals.payment) + "/mo"}
-                </strong>
-              </button>
-            ))}
-          </div>
-          <div className="desking-layout">
-            <section className="desk-section">
-              <div className="desk-section-head">
-                <h3>Sale figures</h3>
-                {!readOnly && vehicle?.price != null && (
-                  <button
-                    className="text-btn"
-                    type="button"
-                    onClick={() =>
-                      setDraft({ ...draft, price: vehicle.price! })
-                    }
-                  >
-                    Use inventory price
-                  </button>
-                )}
-              </div>
-              <label>
-                Vehicle description{quick ? " (optional)" : ""}
-                <input
-                  aria-label="Vehicle description"
-                  value={description}
-                  readOnly={!quick || !!quickInventory}
-                  required={!quick}
-                  maxLength={250}
-                  placeholder={
-                    quick ? "Leave blank for a price-only estimate" : undefined
-                  }
-                  onChange={(e) => setDescription(e.target.value)}
-                />
-              </label>
-              <div className="form-grid">
-                {field("price", "Selling price")}
-                {field("docFee", "Document fee")}
-                {canViewProfit && (
-                  <DeskingProfit
-                    key={
-                      quickInventory || opportunity?.inventory_id || "manual"
-                    }
-                    values={values}
-                    vehicle={vehicle}
-                    accounting={readOnly ? accounting : undefined}
-                    trade={
-                      readOnly
-                        ? (latest?.trade_snapshot ?? opportunity?.trade ?? null)
-                        : undefined
-                    }
-                  />
-                )}
-                {field("addOns", "Accessories / taxable add-ons")}
-                <div className="ops-product-summary">
-                  <small>F&I products</small>
-                  <strong>{fullMoney(productsTotal(draft))}</strong>
-                  <button
-                    type="button"
-                    className="btn small"
-                    onClick={() => setProductsOpen(true)}
-                  >
-                    {readOnly ? "View products" : "Edit product details"}
-                  </button>
-                  {!quick && (!readOnly || draft.fiMenu) && (
-                    <button
-                      type="button"
-                      className="btn small"
-                      disabled={busy}
-                      onClick={() => {
-                        if (!readOnly && !taxReady) {
-                          setLocalError(taxMessage);
-                          return;
-                        }
-                        if (readOnly || form.current?.reportValidity())
-                          setMenuOpen(true);
-                      }}
-                    >
-                      <LayoutGrid size={14} />
-                      {readOnly
-                        ? "View F&I menu"
-                        : draft.fiMenu
-                          ? "Open F&I menu"
-                          : "Build F&I menu"}
-                    </button>
-                  )}
-                </div>
-                {field("titleFee", "Title / registration fees")}
-                {field("otherTaxes", "Other verified taxes")}
-              </div>
-              {!quick && draft.fiMenu && (
-                <div className="fi-desking-selection">
-                  <strong>
-                    {draft.fiMenu.selected === "declined"
-                      ? "All optional products declined"
-                      : draft.fiMenu.selected !== null
-                        ? `${draft.fiMenu.packages[draft.fiMenu.selected].name} selected`
-                        : "F&I menu saved · selection pending"}
-                  </strong>
-                  {acceptanceCurrent && latest ? (
-                    <button
-                      className="btn small"
-                      type="button"
-                      onClick={() =>
-                        setMenuPrint({ quote: latest, acceptance: true })
-                      }
-                    >
-                      <FileCheck2 size={14} />
-                      Print final acceptance
-                    </button>
-                  ) : (
-                    draft.fiMenu.selected !== null && (
-                      <small>
-                        Save the current deal figures before printing final
-                        acceptance.
-                      </small>
-                    )
-                  )}
-                </div>
-              )}
-              <div className="tax-summary">
-                <div>
-                  <span>NC highway-use tax · 3%</span>
-                  <strong>{fullMoney(totals.tax)}</strong>
-                </div>
-                {draft.taxMode === "manual" && !readOnly && (
-                  <div className="desk-tax-review">
-                    <span>
-                      Current automatic estimate{" "}
-                      <strong>{fullMoney(highwayUseTax(values))}</strong>
-                    </span>
-                    <button
-                      className="btn small"
-                      type="button"
-                      onClick={() => {
-                        setDraft({
-                          ...draft,
-                          taxMode: "auto",
-                          tax: highwayUseTax(values),
-                          taxReason: "",
-                          reviewedTaxBasis: undefined,
-                        });
-                        setLocalError("");
-                      }}
-                    >
-                      Use recalculated tax
-                    </button>
-                  </div>
-                )}
-                <small>
-                  {fullMoney(totals.taxBase)} taxable base after trade
-                  allowance. Payoff does not reduce tax.
-                </small>
-              </div>
-              <label className="checkbox-label">
-                <input
-                  type="checkbox"
-                  checked={draft.taxMode === "manual"}
-                  disabled={readOnly}
-                  onChange={(e) =>
-                    setDraft({
-                      ...draft,
-                      taxMode: e.target.checked ? "manual" : "auto",
-                      tax: totals.tax,
-                      reviewedTaxBasis: undefined,
-                    })
-                  }
-                />
-                Override highway-use tax
-              </label>
-              {draft.taxMode === "manual" && (
-                <div className="form-grid">
-                  {field("tax", "Verified highway-use tax")}
-                  {!readOnly && (
-                    <button
-                      className="btn small"
-                      type="button"
-                      disabled={
-                        !draft.taxReason?.trim() ||
-                        draft.taxReason === "Previously saved estimate"
-                      }
-                      onClick={() => {
-                        setDraft({
-                          ...draft,
-                          reviewedTaxBasis: taxBasis(draft),
-                        });
-                        setLocalError("");
-                      }}
-                    >
-                      {taxReady
-                        ? "Override verified"
-                        : "Confirm override for these figures"}
-                    </button>
-                  )}
-                  <label>
-                    Override reason
-                    <input
-                      required
-                      value={
-                        draft.taxReason === "Previously saved estimate"
-                          ? ""
-                          : (draft.taxReason ?? "")
-                      }
-                      maxLength={500}
-                      readOnly={readOnly}
-                      onChange={(e) =>
-                        setDraft({
-                          ...draft,
-                          taxReason: e.target.value,
-                          reviewedTaxBasis: undefined,
-                        })
-                      }
-                    />
-                  </label>
-                </div>
-              )}
-              <p className="fine-print">
-                Automatic calculation is for a standard NC retail vehicle sale.
-                Separately stated service contracts are excluded from
-                highway-use tax; enter any applicable other taxes separately.
-              </p>
-              <h3 className="desk-trade-heading">
-                <ArrowLeftRight size={17} />
-                Trade-in
-              </h3>
-              <p className="fine-print">
-                {quick
-                  ? "Enter trade figures if needed. Trade vehicle details are optional for this estimate."
-                  : customer?.trade?.description ||
-                    customer?.trade_vehicle ||
-                    "No trade-in"}
-                {customer?.trade &&
-                  ` · ${customer.trade.vin} · ${customer.trade.mileage.toLocaleString()} miles`}
-              </p>
-              <div className="form-grid">
-                {field("tradeAllowance", "Trade allowance")}
-                {field("payoff", "Trade payoff")}
-                {field("acv", "ACV · internal")}
-                {field("recon", "Trade recon · internal")}
-              </div>
-            </section>
-            <section className="desk-payment">
-              <div className="desk-finance-heading">
-                <span className="eyebrow">PAYMENT OPTIONS</span>
-                {canViewProfit && draft.mode === "finance" && (
-                  <button
-                    type="button"
-                    className="btn small"
-                    onClick={() => setLenderOpen(true)}
-                  >
-                    <Landmark size={14} />
-                    Lender details
-                  </button>
-                )}
-              </div>
-              <h3>
-                {draft.mode === "cash"
-                  ? "Cash purchase summary"
-                  : "Compare terms and down payments"}
-              </h3>
-              {draft.mode === "finance" ? (
-                <>
-                  <div className="form-grid">
-                    {field(
-                      "daysToFirstPayment",
-                      "Days to first payment",
-                      365,
-                      30,
-                      1,
-                    )}
-                    <div className="first-payment-note">
-                      <strong>{values.daysToFirstPayment} days</strong>
-                      <small>Until the first scheduled payment.</small>
-                    </div>
-                  </div>
-                  <div className="payment-table-scroll">
-                    <table className="payment-matrix">
-                      <thead>
-                        <tr>
-                          <th>Term / APR</th>
-                          {downs.map((d, i) => (
-                            <th key={i}>
-                              <label>
-                                Down payment {i + 1}
-                                <input
-                                  aria-label={`Down payment option ${i + 1}`}
-                                  type="number"
-                                  min={0}
-                                  max={1000000}
-                                  step=".01"
-                                  value={d}
-                                  readOnly={readOnly}
-                                  onChange={(e) =>
-                                    setDraft({
-                                      ...draft,
-                                      downPayments: downs.map((x, j) =>
-                                        i === j ? Number(e.target.value) : x,
-                                      ),
-                                    })
-                                  }
-                                />
-                              </label>
-                            </th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {terms.map((t, i) => (
-                          <tr key={i}>
-                            <th>
-                              <label>
-                                Months
-                                <input
-                                  aria-label={`Term ${i + 1} months`}
-                                  type="number"
-                                  min={1}
-                                  max={120}
-                                  step={1}
-                                  value={t.months}
-                                  readOnly={readOnly}
-                                  required
-                                  onChange={(e) =>
-                                    setDraft({
-                                      ...draft,
-                                      financeOptions: terms.map((x, j) =>
-                                        i === j
-                                          ? {
-                                              ...x,
-                                              months: Number(e.target.value),
-                                            }
-                                          : x,
-                                      ),
-                                    })
-                                  }
-                                />
-                              </label>
-                              <label>
-                                APR %
-                                <input
-                                  aria-label={`Term ${i + 1} APR`}
-                                  type="number"
-                                  min={0}
-                                  max={50}
-                                  step=".001"
-                                  value={t.apr}
-                                  readOnly={readOnly}
-                                  required
-                                  onChange={(e) =>
-                                    setDraft({
-                                      ...draft,
-                                      financeOptions: terms.map((x, j) =>
-                                        i === j
-                                          ? {
-                                              ...x,
-                                              apr: Number(e.target.value),
-                                            }
-                                          : x,
-                                      ),
-                                    })
-                                  }
-                                />
-                              </label>
-                            </th>
-                            {downs.map((down, j) => {
-                              const p = financePayment(
-                                totals.total - down,
-                                t.apr,
-                                t.months,
-                                draft.daysToFirstPayment,
-                              );
-                              return (
-                                <td key={j}>
-                                  <button
-                                    type="button"
-                                    aria-label={`${t.months} months at ${t.apr}% with ${fullMoney(down)} down: ${fullMoney(p.payment)} monthly`}
-                                    aria-pressed={
-                                      i === selectedRow && j === selectedCol
-                                    }
-                                    className={
-                                      i === selectedRow && j === selectedCol
-                                        ? "selected"
-                                        : ""
-                                    }
-                                    disabled={readOnly}
-                                    onClick={() =>
-                                      setDraft({
-                                        ...draft,
-                                        selectedOption: i,
-                                        selectedDown: j,
-                                      })
-                                    }
-                                  >
-                                    <strong>{fullMoney(p.payment)}</strong>
-                                    <small>per month</small>
-                                  </button>
-                                </td>
-                              );
-                            })}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                  <div className="selected-payment">
-                    <span>Selected estimate</span>
-                    <strong>
-                      {fullMoney(totals.payment)}
-                      <small>/ month</small>
-                    </strong>
-                    <p>
-                      {values.months} months · {values.apr}% APR ·{" "}
-                      {fullMoney(values.downPayment)} down
-                    </p>
-                    <dl>
-                      <dt>Balance to finance</dt>
-                      <dd>{fullMoney(totals.balance)}</dd>
-                    </dl>
-                  </div>
-                  <p className="fine-print">
-                    Estimated payment only. Actual lender calculations,
-                    approval, and final contract terms may differ.
-                  </p>
-                </>
-              ) : (
-                <>
-                  {field("downPayment", "Deposit / amount already paid")}
-                  <div className="selected-payment">
-                    <span>Remaining cash balance</span>
-                    <strong>{fullMoney(totals.balance)}</strong>
-                    <p>
-                      Total after trade and payoff: {fullMoney(totals.total)}
-                    </p>
-                  </div>
-                </>
-              )}
-              <fieldset className="quote-presentation" disabled={readOnly}>
-                <legend>Customer quote display</legend>
-                {readOnly ? (
-                  <p>Saved proposal display settings.</p>
-                ) : (
-                  <p>
-                    Financed payment estimates include the term and APR.
-                    Optional coverage is included as a separate dollar amount.
-                  </p>
-                )}
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={draft.showProtectionProducts !== false}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        showProtectionProducts: e.target.checked,
-                      })
-                    }
-                  />{" "}
-                  Show individual protection product details
-                </label>
-                <p>
-                  Totals and payments include all selected products. Final sales
-                  paperwork keeps its product details.
-                </p>
-              </fieldset>
-              {quick ? (
-                <div className="quick-quote-actions">
-                  {localError && (
-                    <p className="form-error" role="alert">
-                      {localError}
-                    </p>
-                  )}
-                  <button
-                    type="button"
-                    className="btn primary"
-                    disabled={busy}
-                    onClick={() => quickAction("onPrint")}
-                  >
-                    <Printer size={16} />
-                    Print quick quote
-                  </button>
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={busy}
-                    onClick={() => quickAction("onCreate")}
-                  >
-                    <UserPlus size={16} />
-                    Create customer & save quote
-                  </button>
-                  <p className="ops-help">
-                    Your working estimate is separate from a saved customer
-                    proposal.
-                  </p>
-                </div>
-              ) : (
-                !readOnly && (
-                  <button className="btn primary desk-save" disabled={busy}>
-                    <Save size={16} />
-                    Save desking version
-                  </button>
-                )
-              )}
-            </section>
-          </div>
-        </fieldset>
-      </form>
       {!quick && (
-        <>
-          <div className="section-heading">
-            <div>
-              <h2>Saved proposals</h2>
-              <p>Each version keeps its own vehicle, trade, and figures.</p>
-            </div>
-          </div>
+        <nav className="pencil-tabs" aria-label="Deal desk views">
+          <button
+            type="button"
+            aria-pressed={view === "pencil"}
+            onClick={() => setView("pencil")}
+          >
+            Pencil
+          </button>
+          <button
+            type="button"
+            aria-pressed={view === "history"}
+            onClick={() => setView("history")}
+          >
+            Proposal history <span>{saved.length}</span>
+          </button>
+        </nav>
+      )}
+      {view === "history" ? (
+        <section className="pencil-history" aria-label="Proposal history">
+          <h3>Proposal history</h3>
+          {!saved.length && (
+            <p>Save a proposal from the pencil to start this deal’s history.</p>
+          )}
           {opportunity?.agreed_quote_id &&
             saved[0]?.id !== opportunity.agreed_quote_id && (
               <p className="history-notice">
@@ -1148,17 +592,42 @@ export function Desking({
                   </button>
                 </div>
               )}
-              {!readOnly && canAgree(opportunity!, q) && onAccept && (
-                <button
-                  type="button"
-                  className="btn small"
-                  disabled={busy || opportunity?.agreed_quote_id === q.id}
-                  onClick={() => onAccept(q)}
-                >
-                  {opportunity?.agreed_quote_id === q.id
-                    ? "Agreed proposal"
-                    : "Use as agreed proposal"}
-                </button>
+              {!readOnly &&
+                opportunity &&
+                onOpenPencil &&
+                currentVehicleQuote(opportunity, q) &&
+                currentTrade(opportunity, q) && (
+                  <button
+                    type="button"
+                    className="btn small"
+                    disabled={busy || recovery.loading}
+                    onClick={async () => {
+                      if (recovery.edited) {
+                        if (
+                          !window.confirm(
+                            "Replace this private working draft with Proposal " +
+                              (saved.length - index) +
+                              "?",
+                          )
+                        )
+                          return;
+                        if (!(await recovery.clear())) return;
+                      }
+                      onOpenPencil(q);
+                      setView("pencil");
+                    }}
+                  >
+                    Open as pencil
+                  </button>
+                )}
+              {!readOnly && opportunity && (
+                <SigningProposalButton
+                  opportunity={opportunity}
+                  saved={saved}
+                  proposal={q}
+                  busy={busy}
+                  onAccept={onAccept}
+                />
               )}
               {!readOnly &&
                 opportunity?.agreed_quote_id === q.id &&
@@ -1171,6 +640,26 @@ export function Desking({
                     Review for sale
                   </button>
                 )}
+              {(opportunity?.agreed_quote_id === q.id ||
+                (readOnly &&
+                  latest?.id === q.id &&
+                  opportunity?.status === "sold")) &&
+                onPrepareSigning && (
+                  <button
+                    type="button"
+                    className="btn small"
+                    onClick={onPrepareSigning}
+                  >
+                    Prepare signing documents
+                  </button>
+                )}
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => setPresentation({ quote: q, print: false })}
+              >
+                Present
+              </button>
               <button className="btn small" onClick={() => onPrint?.(q)}>
                 <Printer size={14} />
                 Print quote
@@ -1199,6 +688,714 @@ export function Desking({
               )}
             </div>
           ))}
+        </section>
+      ) : (
+        <>
+          {quick && (
+            <header className="pencil-quick-heading">
+              <h2>Quick quote</h2>
+            </header>
+          )}
+          {quick && (
+            <div className="pencil-vehicle-inputs">
+              <label>
+                Inventory vehicle (optional)
+                <select
+                  aria-label="Quick quote inventory vehicle"
+                  value={quickInventory}
+                  onChange={(e) => {
+                    const selected = inventory.find(
+                      (v) => v.id === e.target.value,
+                    );
+                    recovery.change({
+                      quickInventory: e.target.value,
+                      description: selected ? vehicleName(selected) : "",
+                      ...(selected
+                        ? { draft: { ...draft, price: selected.price } }
+                        : {}),
+                    });
+                    setLocalError("");
+                  }}
+                >
+                  <option value="">Manual price · no vehicle selected</option>
+                  {inventory
+                    .filter(
+                      (v) => v.status === "in_stock" || v.id === quickInventory,
+                    )
+                    .map((v) => (
+                      <option
+                        key={v.id}
+                        value={v.id}
+                        disabled={v.status !== "in_stock"}
+                      >
+                        {v.stock_number} · {vehicleName(v)} ·{" "}
+                        {fullMoney(v.price)}
+                        {v.status !== "in_stock" ? " · unavailable" : ""}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <label>
+                Vehicle description (optional)
+                <input
+                  aria-label="Vehicle description"
+                  value={description}
+                  readOnly={!!quickInventory}
+                  maxLength={250}
+                  placeholder="Price-only estimate"
+                  onChange={(e) => setDescription(e.target.value)}
+                />
+              </label>
+            </div>
+          )}
+          {readOnly && (
+            <p className="history-notice">
+              Closed deal · Figures recorded at closing.
+            </p>
+          )}
+          <button
+            className="pencil-mobile-total"
+            type="button"
+            onClick={() => {
+              summaryRef.current?.scrollIntoView({ block: "start" });
+              summaryRef.current?.focus({ preventScroll: true });
+            }}
+          >
+            <span>
+              {draft.mode === "cash" ? "Cash due" : "Selected payment"}
+            </span>
+            <strong>
+              {fullMoney(
+                draft.mode === "cash"
+                  ? Math.max(0, totals.balance)
+                  : totals.payment,
+              )}
+              {draft.mode !== "cash" && "/mo"}
+            </strong>
+            <ChevronDown size={15} aria-hidden="true" />
+          </button>
+          <fieldset className="desk-work-fields" disabled={recovery.loading}>
+            <div className="pencil-layout">
+              <div className="pencil-stack">
+                <form
+                  id={formId}
+                  className="pencil-stack"
+                  ref={form}
+                  aria-busy={recovery.loading}
+                  onInvalid={(e) => {
+                    const details = (e.target as HTMLElement).closest(
+                      "details",
+                    );
+                    if (details) details.open = true;
+                  }}
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (
+                      quick ||
+                      readOnly ||
+                      !customer ||
+                      !opportunity ||
+                      !onSave ||
+                      !checkFigures()
+                    )
+                      return;
+                    const result = await onSave({
+                      type: "save_quote",
+                      expected_opportunity_updated_at: opportunity.updated_at,
+                      customer_id: customer.id,
+                      opportunity_id: opportunity.id,
+                      vehicle: description,
+                      values: currentQuote.values,
+                    });
+                    if (result.ok) void recovery.clear();
+                  }}
+                >
+                  <section
+                    className="pencil-card pencil-figures"
+                    aria-label="Deal figures"
+                  >
+                    <header className="pencil-card-heading">
+                      <h3>Deal figures</h3>
+                      <div
+                        className="pencil-modes"
+                        role="group"
+                        aria-label="Purchase type"
+                      >
+                        {(["finance", "cash"] as const).map((mode) => (
+                          <button
+                            type="button"
+                            key={mode}
+                            aria-pressed={draft.mode === mode}
+                            disabled={readOnly}
+                            onClick={() => setDraft({ ...draft, mode })}
+                          >
+                            {mode === "cash" ? "Cash" : "Finance"}
+                          </button>
+                        ))}
+                      </div>
+                    </header>
+                    <div className="pencil-essentials">
+                      {field("price", "Selling price")}
+                      <label>
+                        {draft.mode === "finance"
+                          ? "Cash down"
+                          : "Planned deposit"}
+                        <input
+                          type="number"
+                          min={0}
+                          max={1000000}
+                          step=".01"
+                          required
+                          readOnly={readOnly}
+                          value={values.downPayment}
+                          onChange={(e) => {
+                            const down = Number(e.target.value);
+                            setDraft(
+                              draft.mode === "cash"
+                                ? { ...draft, downPayment: down }
+                                : {
+                                    ...draft,
+                                    downPayments: downs.map((amount, i) =>
+                                      i === selectedCol ? down : amount,
+                                    ),
+                                  },
+                            );
+                          }}
+                        />
+                      </label>
+                      {field("tradeAllowance", "Trade allowance")}
+                      {field("payoff", "Trade payoff")}
+                    </div>
+                    <details
+                      ref={feesRef}
+                      className="pencil-disclosure"
+                      open={!readOnly && !taxReady ? true : undefined}
+                    >
+                      <summary>
+                        <span>Fees, tax &amp; trade</span>
+                        <strong>
+                          {!readOnly && !taxReady
+                            ? "Review tax"
+                            : fullMoney(
+                                values.docFee +
+                                  values.titleFee +
+                                  (values.otherTaxes ?? 0) +
+                                  totals.tax,
+                              )}
+                        </strong>
+                      </summary>
+                      <div className="pencil-disclosed">
+                        <div className="form-grid">
+                          {field("docFee", "Document fee")}
+                          {field("titleFee", "Title / registration fees")}
+                          {field("addOns", "Accessories / taxable add-ons")}
+                          {field("otherTaxes", "Other verified taxes")}
+                        </div>
+                        <div className="tax-summary">
+                          <div>
+                            <span>NC highway-use tax · 3%</span>
+                            <strong>{fullMoney(totals.tax)}</strong>
+                          </div>
+                          {draft.taxMode === "manual" && !readOnly && (
+                            <div className="desk-tax-review">
+                              <span>
+                                Current automatic estimate{" "}
+                                <strong>
+                                  {fullMoney(highwayUseTax(values))}
+                                </strong>
+                              </span>
+                              <button
+                                className="btn small"
+                                type="button"
+                                onClick={() => {
+                                  setDraft({
+                                    ...draft,
+                                    taxMode: "auto",
+                                    tax: highwayUseTax(values),
+                                    taxReason: "",
+                                    reviewedTaxBasis: undefined,
+                                  });
+                                  setLocalError("");
+                                }}
+                              >
+                                Use recalculated tax
+                              </button>
+                            </div>
+                          )}
+                          <small>
+                            {fullMoney(totals.taxBase)} taxable base after trade
+                            allowance. Payoff does not reduce tax.
+                          </small>
+                        </div>
+                        <label className="checkbox-label">
+                          <input
+                            type="checkbox"
+                            checked={draft.taxMode === "manual"}
+                            disabled={readOnly}
+                            onChange={(e) =>
+                              setDraft({
+                                ...draft,
+                                taxMode: e.target.checked ? "manual" : "auto",
+                                tax: totals.tax,
+                                reviewedTaxBasis: undefined,
+                              })
+                            }
+                          />
+                          Override highway-use tax
+                        </label>
+                        {draft.taxMode === "manual" && (
+                          <div className="form-grid">
+                            {field("tax", "Verified highway-use tax")}
+                            {!readOnly && (
+                              <button
+                                className="btn small"
+                                type="button"
+                                disabled={
+                                  !draft.taxReason?.trim() ||
+                                  draft.taxReason ===
+                                    "Previously saved estimate"
+                                }
+                                onClick={() => {
+                                  setDraft({
+                                    ...draft,
+                                    reviewedTaxBasis: taxBasis(draft),
+                                  });
+                                  setLocalError("");
+                                }}
+                              >
+                                {taxReady
+                                  ? "Override verified"
+                                  : "Confirm override for these figures"}
+                              </button>
+                            )}
+                            <label>
+                              Override reason
+                              <input
+                                required
+                                value={
+                                  draft.taxReason ===
+                                  "Previously saved estimate"
+                                    ? ""
+                                    : (draft.taxReason ?? "")
+                                }
+                                maxLength={500}
+                                readOnly={readOnly}
+                                onChange={(e) =>
+                                  setDraft({
+                                    ...draft,
+                                    taxReason: e.target.value,
+                                    reviewedTaxBasis: undefined,
+                                  })
+                                }
+                              />
+                            </label>
+                          </div>
+                        )}
+                        <p className="fine-print">
+                          Automatic calculation is for a standard NC retail
+                          vehicle sale. Separately stated service contracts are
+                          excluded from highway-use tax; enter any applicable
+                          other taxes separately.
+                        </p>
+                      </div>
+                    </details>
+                  </section>
+                  {draft.mode === "finance" && (
+                    <DeskPaymentOptions
+                      draft={draft}
+                      total={totals.total}
+                      readOnly={readOnly}
+                      onChange={setDraft}
+                    />
+                  )}
+                </form>
+                <section
+                  className="pencil-card pencil-advanced"
+                  aria-label="More deal details"
+                >
+                  <details className="pencil-disclosure">
+                    <summary>
+                      <span>F&amp;I products &amp; customer quote</span>
+                      <strong>{fullMoney(productsTotal(values))}</strong>
+                    </summary>
+                    <div className="pencil-disclosed">
+                      <div className="ops-product-summary">
+                        <small>F&I products</small>
+                        <strong>{fullMoney(productsTotal(draft))}</strong>
+                        <button
+                          type="button"
+                          className="btn small"
+                          onClick={() => setProductsOpen(true)}
+                        >
+                          {readOnly ? "View products" : "Edit product details"}
+                        </button>
+                        {!quick && (!readOnly || draft.fiMenu) && (
+                          <button
+                            type="button"
+                            className="btn small"
+                            disabled={busy}
+                            onClick={openMenu}
+                          >
+                            <LayoutGrid size={14} />
+                            {readOnly
+                              ? "View F&I menu"
+                              : draft.fiMenu
+                                ? "Open F&I menu"
+                                : "Build F&I menu"}
+                          </button>
+                        )}
+                      </div>
+
+                      {!quick && draft.fiMenu && (
+                        <div className="fi-desking-selection">
+                          <strong>
+                            {draft.fiMenu.selected === "declined"
+                              ? "All optional products declined"
+                              : draft.fiMenu.selected !== null
+                                ? `${draft.fiMenu.packages[draft.fiMenu.selected].name} selected`
+                                : "F&I menu saved · selection pending"}
+                          </strong>
+                          {acceptanceCurrent && latest ? (
+                            <button
+                              className="btn small"
+                              type="button"
+                              onClick={() =>
+                                setMenuPrint({
+                                  quote: latest,
+                                  acceptance: true,
+                                })
+                              }
+                            >
+                              <FileCheck2 size={14} />
+                              Print final acceptance
+                            </button>
+                          ) : (
+                            draft.fiMenu.selected !== null && (
+                              <small>
+                                Save the current deal figures before printing
+                                final acceptance.
+                              </small>
+                            )
+                          )}
+                        </div>
+                      )}
+
+                      {!menuOpen && protection && latest && (
+                        <ProtectionFromQuote
+                          {...protection}
+                          busy={busy}
+                          quote={latest}
+                          current={canIssueFromPencil}
+                        />
+                      )}
+
+                      <fieldset
+                        className="quote-presentation"
+                        disabled={readOnly}
+                      >
+                        <legend>Customer quote display</legend>
+                        {readOnly ? (
+                          <p>Saved proposal display settings.</p>
+                        ) : (
+                          <p>
+                            Financed payment estimates include the term and APR.
+                            Optional coverage is included as a separate dollar
+                            amount.
+                          </p>
+                        )}
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={draft.showProtectionProducts !== false}
+                            onChange={(e) =>
+                              setDraft({
+                                ...draft,
+                                showProtectionProducts: e.target.checked,
+                              })
+                            }
+                          />{" "}
+                          Show individual protection product details
+                        </label>
+                        <p>
+                          Totals and payments include all selected products.
+                          Final sales paperwork keeps its product details.
+                        </p>
+                      </fieldset>
+                    </div>
+                  </details>
+                  <details className="pencil-disclosure">
+                    <summary>
+                      <span>Vehicle &amp; trade details</span>
+                    </summary>
+                    <div className="pencil-disclosed">
+                      <strong>{description || "No vehicle selected"}</strong>
+                      {vehicle && (
+                        <>
+                          <span>
+                            {vehicle.vin || "Manual vehicle"} ·{" "}
+                            {vehicle.stock_number || "Stock not linked"}
+                          </span>
+                          <VehicleFacts
+                            vehicle={vehicle}
+                            today={
+                              readOnly
+                                ? (opportunity!.sold_on ??
+                                  dayKey(opportunity!.closed_at!))
+                                : dayKey()
+                            }
+                            compact
+                          />
+                        </>
+                      )}
+                      <span>
+                        {customer?.trade?.description ||
+                          customer?.trade_vehicle ||
+                          "No trade vehicle recorded"}
+                        {customer?.trade &&
+                          ` · ${customer.trade.vin} · ${customer.trade.mileage.toLocaleString()} miles`}
+                      </span>
+                      <div className="ops-actions">
+                        {!quick && !readOnly && (
+                          <button
+                            type="button"
+                            className="btn small"
+                            onClick={onEdit}
+                          >
+                            Change vehicle / trade
+                          </button>
+                        )}
+                        {!readOnly && vehicle?.price != null && (
+                          <button
+                            type="button"
+                            className="btn small"
+                            onClick={() =>
+                              setDraft({ ...draft, price: vehicle.price! })
+                            }
+                          >
+                            Use inventory price
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </details>
+                  {canViewProfit && (
+                    <details className="pencil-disclosure">
+                      <summary>
+                        <span>Lender, costs &amp; profit</span>
+                        <small>Internal</small>
+                      </summary>
+                      <div className="pencil-disclosed">
+                        {draft.mode === "finance" && (
+                          <button
+                            type="button"
+                            className="btn small"
+                            onClick={() => setLenderOpen(true)}
+                          >
+                            <Landmark size={14} />
+                            Lender details
+                          </button>
+                        )}
+                        <div className="form-grid">
+                          {field("acv", "ACV · internal")}
+                          {field("recon", "Trade recon · internal")}
+                        </div>
+                        <DeskingProfit
+                          key={
+                            quickInventory ||
+                            opportunity?.inventory_id ||
+                            "manual"
+                          }
+                          values={values}
+                          vehicle={vehicle}
+                          accounting={readOnly ? accounting : undefined}
+                          trade={
+                            readOnly
+                              ? (latest?.trade_snapshot ??
+                                opportunity?.trade ??
+                                null)
+                              : undefined
+                          }
+                        />
+                      </div>
+                    </details>
+                  )}
+                </section>
+              </div>
+              <aside
+                className="pencil-result"
+                ref={summaryRef}
+                tabIndex={-1}
+                aria-label="Pencil summary"
+              >
+                <header className="pencil-result-head">
+                  <h3>
+                    {draft.mode === "cash" ? "Cash due" : "Selected payment"}
+                  </h3>
+                  <strong>
+                    {fullMoney(
+                      draft.mode === "cash"
+                        ? Math.max(0, totals.balance)
+                        : totals.payment,
+                    )}
+                    {draft.mode !== "cash" && <small>/mo</small>}
+                  </strong>
+                  <p>
+                    {draft.mode === "cash"
+                      ? "Cash purchase"
+                      : `${values.months} months · ${values.apr}% APR · ${values.daysToFirstPayment ?? 30} days to first payment`}
+                  </p>
+                </header>
+                <div className="pencil-result-body">
+                  <dl className="pencil-metrics">
+                    <div>
+                      <dt>Out-the-door after trade/payoff</dt>
+                      <dd>{fullMoney(totals.total)}</dd>
+                    </div>
+                    <div>
+                      <dt>
+                        {draft.mode === "cash"
+                          ? "Planned deposit"
+                          : "Cash down"}
+                      </dt>
+                      <dd>{fullMoney(values.downPayment)}</dd>
+                    </div>
+                    <div>
+                      <dt>
+                        {draft.mode === "cash"
+                          ? "Balance due"
+                          : "Balance to finance"}
+                      </dt>
+                      <dd>{fullMoney(Math.max(0, totals.balance))}</dd>
+                    </div>
+                    {totals.balance < 0 && (
+                      <div>
+                        <dt>Credit to customer</dt>
+                        <dd>{fullMoney(-totals.balance)}</dd>
+                      </div>
+                    )}
+                    {(values.tradeAllowance !== 0 || values.payoff !== 0) && (
+                      <div>
+                        <dt>Net trade equity</dt>
+                        <dd>
+                          {fullMoney(values.tradeAllowance - values.payoff)}
+                        </dd>
+                      </div>
+                    )}
+                    <div>
+                      <dt>Optional products</dt>
+                      <dd>{fullMoney(productsTotal(values))}</dd>
+                    </div>
+                  </dl>
+                  {!readOnly && (
+                    <p className="pencil-save-state" role="status">
+                      {recovery.loading
+                        ? "Loading working draft…"
+                        : recovery.status ||
+                          (latest
+                            ? proposalLabel(saved, latest.id) + " saved"
+                            : "Working draft")}
+                    </p>
+                  )}
+                  {recovery.recoverEarlier && (
+                    <button
+                      type="button"
+                      className="btn small"
+                      onClick={recovery.recoverEarlier}
+                    >
+                      Recover earlier working draft
+                    </button>
+                  )}
+                  {localError && (
+                    <p className="form-error" role="alert">
+                      {localError}
+                    </p>
+                  )}
+                  {quick ? (
+                    <div className="pencil-result-actions">
+                      <button
+                        type="button"
+                        className="btn primary"
+                        disabled={busy || recovery.loading}
+                        onClick={() => quickAction("onPrint")}
+                      >
+                        <Printer size={16} />
+                        Print quick quote
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={busy || recovery.loading}
+                        onClick={() => quickAction("onCreate")}
+                      >
+                        <UserPlus size={16} />
+                        Create customer &amp; save quote
+                      </button>
+                    </div>
+                  ) : (
+                    !readOnly && (
+                      <button
+                        type="submit"
+                        form={formId}
+                        className="btn primary pencil-save"
+                        disabled={busy || recovery.loading}
+                      >
+                        <Save size={16} />
+                        Save proposal
+                      </button>
+                    )
+                  )}
+                  {!quick && !readOnly && opportunity && (
+                    <DeskProposalAgreement
+                      opportunity={opportunity}
+                      saved={saved}
+                      proposal={latest}
+                      values={values}
+                      dirty={recovery.edited}
+                      busy={busy}
+                      onAccept={onAccept}
+                    />
+                  )}
+                  {!quick && !readOnly && latest && (
+                    <button
+                      type="button"
+                      className="btn small"
+                      disabled={busy || recovery.loading}
+                      onClick={openMenu}
+                    >
+                      <LayoutGrid size={15} />
+                      F&amp;I menu
+                    </button>
+                  )}
+                  {!quick &&
+                    (opportunity?.agreed_quote_id ||
+                      opportunity?.status === "sold") &&
+                    onPrepareSigning && (
+                      <button
+                        type="button"
+                        className="btn pencil-signing"
+                        onClick={onPrepareSigning}
+                      >
+                        <FileText size={15} />
+                        Prepare signing documents
+                      </button>
+                    )}
+                  {!readOnly && opportunity?.agreed_quote_id && onReview && (
+                    <button
+                      type="button"
+                      className="btn small"
+                      onClick={onReview}
+                    >
+                      Review for sale
+                    </button>
+                  )}
+                  {!quick &&
+                    (actionSlot
+                      ? createPortal(presentationActions, actionSlot)
+                      : presentationActions)}
+                </div>
+              </aside>
+            </div>
+          </fieldset>
         </>
       )}
     </div>

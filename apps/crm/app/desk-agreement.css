@@ -1,0 +1,56 @@
+.desk-version-state {
+  display: grid;
+  gap: 0.55rem;
+  padding-block: 0.75rem;
+  min-width: 0;
+}
+.desk-version-state:empty {
+  display: none;
+}
+.desk-version-state p,
+.desk-version-confirm p {
+  margin: 0;
+}
+.desk-version-state small,
+.desk-version-confirm p {
+  color: var(--muted, #53616c);
+}
+.desk-version-state .btn {
+  justify-self: start;
+}
+.desk-version-agreed {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.8rem;
+  font-weight: 650;
+  color: #116b53;
+}
+.desk-version-confirm {
+  display: grid;
+  gap: 1rem;
+  padding: 1.25rem;
+}
+.desk-version-deltas {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0;
+  font-size: 0.78rem;
+}
+.desk-version-deltas > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.2rem 0.6rem;
+}
+.desk-version-deltas dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.desk-version-deltas dd > span {
+  color: var(--muted, #53616c);
+}
+.desk-version-confirm .ops-actions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}

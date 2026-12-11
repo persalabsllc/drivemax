@@ -18,7 +18,10 @@ import { SaleReview } from "./SaleReview";
 import { titleStatuses } from "../lib/title-clerk";
 import { jacketQuote, recommendedPack } from "../lib/deal-jacket";
 import { DealDelivery } from "./DealDelivery";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { DealDeskShell } from "./DealDeskShell";
+import { DeskSigningDocuments } from "./DeskSigningDocuments";
+import { vehicleName } from "../lib/vehicles";
 import {
   Plus,
   Phone,
@@ -100,6 +103,7 @@ export function CustomerProfile({
   initialOpportunityId,
   initialNewOpportunity = false,
   onNavigate,
+  onBackToCustomer,
 }: {
   ws: Workspace;
   customer: Customer;
@@ -114,7 +118,8 @@ export function CustomerProfile({
   initialTab?: Tab;
   initialOpportunityId?: string | null;
   initialNewOpportunity?: boolean;
-  onNavigate?: (tab: string, opportunityId: string | null) => void;
+  onNavigate?: (tab: string, opportunityId: string | null, deskMenu?: boolean) => void;
+  onBackToCustomer: (opportunityId: string) => void;
 }) {
   const [compose, setCompose] = useState<Compose | null>(null),
     [appointmentDialog, setAppointmentDialog] = useState<
@@ -132,7 +137,7 @@ export function CustomerProfile({
         initialOpportunityId ?? active[0]?.id ?? opportunities[0]?.id ?? null,
     ),
     [tab, setTab] = useState<Tab>(
-      initialTab === "Desking" && !canDesk(ws.member.role)
+      initialTab === "Desking" && (!canDesk(ws.member.role) || !opportunities.length)
         ? "Activity"
         : initialTab,
     ),
@@ -146,6 +151,7 @@ export function CustomerProfile({
       | "edit-vehicle"
       | "edit-trade"
       | "sold"
+      | "signing-documents"
       | "lost"
       | "pack"
       | "pack-choice"
@@ -160,7 +166,21 @@ export function CustomerProfile({
     [callOutcome, setCallOutcome] = useState<CallOutcome>("Connected"),
     [kind, setKind] = useState<"note" | "call" | "email" | "sms">("note"),
     [reason, setReason] = useState("");
-  const [menuRequest, setMenuRequest] = useState(0);
+  const [menuRequest, setMenuRequest] = useState(() =>
+    initialTab === "Desking" && typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("desk") === "fi-menu" ? 1 : 0
+  );
+  const [workingQuote, setWorkingQuote] = useState<{opportunityId: string; id: string} | null>(null);
+  const [pencilRestore, setPencilRestore] = useState(0);
+  const deskTrigger = useRef<HTMLButtonElement>(null);
+  const menuTrigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (tab === "Desking") return;
+    const trigger = window.history.state?.crmDeskTrigger;
+    if (!trigger) return;
+    const target = trigger === "menu" ? menuTrigger.current : deskTrigger.current;
+    target?.focus();
+  }, [tab]);
   const o = opportunities.find((o) => o.id === selected),
     effective = o ? opportunityCustomer(customer, o) : customer,
     closed = !!o && !opportunityOpen(o),
@@ -197,9 +217,11 @@ export function CustomerProfile({
     ? o?.vehicle_details
     : (ws.inventory.find((v) => v.id === o?.inventory_id) ??
       o?.vehicle_details);
-  function goTo(next: Tab) {
+  function goTo(next: Tab, deskMenu = false, opportunityId = o?.id ?? null) {
+    if (next === "Desking" && (!canDesk(ws.member.role) || !opportunityId)) return;
     setTab(next);
-    onNavigate?.(next, o?.id ?? null);
+    if (deskMenu) setMenuRequest((request) => request + 1);
+    onNavigate?.(next, opportunityId, deskMenu);
   }
   const activeTask =
     o &&
@@ -222,9 +244,9 @@ export function CustomerProfile({
     {
       name: "Deal",
       tabs: [
+        ...(o ? ["Delivery" as Tab] : []),
         ...(o && hasDesk ? ["Desking" as Tab] : []),
         "Insurance",
-        ...(o ? ["Delivery" as Tab] : []),
         ...(manager ? ["Service" as Tab] : []),
       ],
     },
@@ -241,6 +263,86 @@ export function CustomerProfile({
   }
   return (
     <>
+      {tab === "Desking" && o && hasDesk ? (
+        <DealDeskShell
+          buyer={effective.name}
+          vehicle={(interestVehicle && vehicleName(interestVehicle)) || o.vehicle_interest || o.title}
+          stock={interestVehicle?.stock_number}
+          onBack={() => onBackToCustomer(o.id)}
+        >
+          {(actions) => (
+            <>
+              {error && <p className="form-error" role="alert">{error}</p>}
+              <Desking
+                actionSlot={actions}
+                workingQuoteId={workingQuote?.opportunityId === o.id ? workingQuote.id : undefined}
+                onOpenPencil={q => {
+                  setWorkingQuote({opportunityId: o.id, id: q.id});
+                  setPencilRestore(n => n + 1);
+                }}
+                dealership={ws.org.name}
+                key={[
+                  o.id,
+                  o.updated_at,
+                  o.agreed_quote_id,
+                  workingQuote?.opportunityId === o.id ? workingQuote.id : "",
+                  pencilRestore,
+                  ws.quotes
+                    .filter((q) => q.opportunity_id === o.id)
+                    .map((q) => q.id)
+                    .sort()
+                    .join(","),
+                ].join(":")}
+                customer={effective}
+                opportunity={o}
+                inventory={ws.inventory}
+                quotes={ws.quotes}
+                canViewProfit={canDesk(ws.member.role)}
+                pricing={pricingForDeal(ws, o.id)}
+                protection={canDesk(ws.member.role) ? { ws, run, demo } : undefined}
+                accounting={
+                  manager
+                    ? ws.sales?.find(
+                        (s) => s.opportunity_id === o.id && s.status === "sold",
+                      )?.accounting
+                    : undefined
+                }
+                busy={busy}
+                openMenuRequest={menuRequest}
+                onMenuHandled={() => setMenuRequest(0)}
+                onMenuChange={(open) => onNavigate?.("Desking", o.id, open)}
+                onPrepareSigning={() => setModal("signing-documents")}
+                persistDraft={!demo}
+                draftScope={ws.org.id + "/" + ws.member.id}
+                onAccept={(q) =>
+                  run(
+                    {
+                      type: "accept_deal_quote",
+                      id: o.id,
+                      quote_id: q.id,
+                      expected_agreed_quote_id: o.agreed_quote_id ?? null,
+                    },
+                    "Agreed proposal recorded",
+                  )
+                }
+                onReview={() => setModal("sold")}
+                onSave={async (p) => {
+                  const result = await run(p, "Proposal saved");
+                  if (result.ok && result.id && p.type === "save_quote") {
+                    setWorkingQuote({opportunityId: o.id, id: result.id});
+                  }
+                  return result;
+                }}
+                onPrint={(q) => onPrintQuote(effective, q)}
+                onShare={(q, channel) =>
+                  setCompose({ channel, quote: q, opportunity_id: o.id })
+                }
+                onEdit={() => setModal("edit-opportunity")}
+              />
+            </>
+          )}
+        </DealDeskShell>
+      ) : (
       <Modal
         title="Customer profile"
         className="customer-profile-modal"
@@ -425,6 +527,7 @@ export function CustomerProfile({
                   {hasDesk && (
                     <button
                       className="btn small"
+                      ref={deskTrigger}
                       onClick={() => goTo("Desking")}
                     >
                       Desk
@@ -433,10 +536,8 @@ export function CustomerProfile({
                   {hasDesk && (
                     <button
                       className="btn small"
-                      onClick={() => {
-                        goTo("Desking");
-                        setMenuRequest((n) => n + 1);
-                      }}
+                      ref={menuTrigger}
+                      onClick={() => goTo("Desking", true)}
                     >
                       F&amp;I menu
                     </button>
@@ -573,7 +674,7 @@ export function CustomerProfile({
           <button
             className="btn small"
             onClick={() => {
-              setTab("Activity");
+              goTo("Activity");
               setKind("call");
             }}
           >
@@ -583,7 +684,7 @@ export function CustomerProfile({
           <button
             className="btn small"
             onClick={() => {
-              setTab("Activity");
+              goTo("Activity");
               setKind("email");
             }}
           >
@@ -1069,58 +1170,6 @@ export function CustomerProfile({
               ))}
           </div>
         )}
-        {tab === "Desking" && o && canDesk(ws.member.role) && (
-          <Desking
-            dealership={ws.org.name}
-            key={[
-              o.id,
-              o.updated_at,
-              o.agreed_quote_id,
-              ws.quotes
-                .filter((q) => q.opportunity_id === o.id)
-                .map((q) => q.id)
-                .sort()
-                .join(","),
-            ].join(":")}
-            customer={effective}
-            opportunity={o}
-            inventory={ws.inventory}
-            quotes={ws.quotes}
-            canViewProfit={canDesk(ws.member.role)}
-            pricing={pricingForDeal(ws, o.id)}
-            protection={canDesk(ws.member.role) ? { ws, run, demo } : undefined}
-            accounting={
-              manager
-                ? ws.sales?.find(
-                    (s) => s.opportunity_id === o.id && s.status === "sold",
-                  )?.accounting
-                : undefined
-            }
-            busy={busy}
-            openMenuRequest={menuRequest}
-            onMenuHandled={() => setMenuRequest(0)}
-            persistDraft={!demo}
-            draftScope={ws.org.id + "/" + ws.member.id}
-            onAccept={(q) =>
-              run(
-                {
-                  type: "accept_deal_quote",
-                  id: o.id,
-                  quote_id: q.id,
-                  expected_agreed_quote_id: o.agreed_quote_id ?? null,
-                },
-                "Agreed proposal recorded",
-              )
-            }
-            onReview={() => setModal("sold")}
-            onSave={(p) => run(p, "Desking version saved")}
-            onPrint={(q) => onPrintQuote(effective, q)}
-            onShare={(q, channel) =>
-              setCompose({ channel, quote: q, opportunity_id: o.id })
-            }
-            onEdit={() => setModal("edit-opportunity")}
-          />
-        )}
         {tab === "Insurance" && (
           <div className="profile-body">
             <InsuranceForm
@@ -1149,6 +1198,10 @@ export function CustomerProfile({
           </div>
         )}
       </Modal>
+      )}
+      {modal === "signing-documents" && o && hasDesk && (
+        <DeskSigningDocuments ws={ws} customer={customer} opportunity={o} demo={demo} busy={busy} run={run} onClose={() => setModal(null)} />
+      )}
       {appointmentDialog && (
         <AppointmentDialog
           key={appointmentDialog === "new" ? "new" : appointmentDialog.id}
@@ -1306,7 +1359,7 @@ export function CustomerProfile({
                 ).ok
               ) {
                 setModal(null);
-                setTab("Activity");
+                goTo("Activity");
               }
             }}
           >
@@ -1455,7 +1508,7 @@ export function CustomerProfile({
               if (result.ok) {
                 if (result.id) setSelected(result.id);
                 if (modal === "new-opportunity" || modal === "edit-opportunity")
-                  setTab(canDesk(ws.member.role) ? "Desking" : "Activity");
+                  goTo(canDesk(ws.member.role) ? "Desking" : "Activity", false, result.id ?? o?.id ?? null);
                 setModal(null);
               }
             }}

@@ -2,6 +2,7 @@ import { canDesk } from "../../../../lib/permissions";
 import { NextRequest, NextResponse, after } from "next/server";
 import { session, db } from "../../../../lib/server";
 import { emailConnection, dispatchEmail } from "../../../../lib/messaging";
+import { protectionPdfAssets } from "../../../../lib/protection-pdf-server";
 import { buildCustomerQuotePdf } from "../../../../lib/quote-export";
 import { canManage } from "../../../../lib/model";
 import { z } from "zod";
@@ -85,7 +86,7 @@ export async function POST(req: NextRequest) {
           },
           409,
         );
-      const pdf = await buildCustomerQuotePdf(quote.data, customer.data);
+      const pdf = await buildCustomerQuotePdf(quote.data, customer.data, await protectionPdfAssets());
       attachments.push({
         filename: `drive-max-quote-${m.quote_id.slice(0, 8)}.pdf`,
         content_type: "application/pdf",

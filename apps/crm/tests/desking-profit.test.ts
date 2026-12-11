@@ -180,7 +180,7 @@ test("closed-deal desking uses the same gross as Accounting, including missing t
   assert.equal(actual.adjustment, 0);
 });
 
-test("manager and owner profit starts hidden next to price; sales staff have no profit control", () => {
+test("deal staff can expand internal profit details while the initial pencil and sales view keep gross private", () => {
   const ws = demoWorkspace();
   for (const role of ["owner", "manager", "finance", "sales"]) {
     const html = renderToStaticMarkup(
@@ -203,11 +203,13 @@ test("manager and owner profit starts hidden next to price; sales staff have no 
       assert.ok(html.includes("Show profit"));
       assert.ok(html.includes("Lender details"));
       assert.ok(html.includes('aria-expanded="false"'));
-      assert.ok(html.indexOf("Selling price") < html.indexOf("Show profit"));
-      assert.ok(
-        html.indexOf("Show profit") <
-          html.indexOf("Accessories / taxable add-ons"),
-      );
+      const internalPanel = html.match(
+        /<details[^>]*><summary><span>Lender, costs &amp; profit<\/span>[\s\S]*?<\/details>/,
+      )?.[0];
+      assert.ok(internalPanel);
+      assert.ok(!/^<details[^>]*\bopen\b/.test(internalPanel));
+      assert.ok(internalPanel.includes("Show profit"));
+      assert.ok(internalPanel.includes("Lender details"));
     }
     assert.ok(!html.includes("Front gross"));
     assert.ok(!html.includes("Back gross"));

@@ -65,5 +65,5 @@ export async function workspaceSave(command: Command, ws: Workspace) {
     throw Error(
       data.error || "Could not confirm the save. Retry with the same details.",
     );
-  return data as { id?: string; refresh: RefreshGroup | "all" };
+  return data as { id?: string; opportunityId?: string; refresh: RefreshGroup | "all" };
 }

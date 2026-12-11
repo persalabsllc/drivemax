@@ -1,6 +1,7 @@
 import { canDesk } from "../../../../../lib/permissions";
 import { NextResponse } from "next/server";
 import { db, session } from "../../../../../lib/server";
+import { protectionPdfAssets } from "../../../../../lib/protection-pdf-server";
 import { buildCustomerQuotePdf } from "../../../../../lib/quote-export";
 import { z } from "zod";
 export const dynamic = "force-dynamic";
@@ -33,7 +34,7 @@ export async function GET(
     .eq("id", q.customer_id)
     .maybeSingle();
   if (!c) return new NextResponse(null, { status: 404 });
-  const bytes = await buildCustomerQuotePdf(q, c);
+  const bytes = await buildCustomerQuotePdf(q, c, await protectionPdfAssets());
   return new NextResponse(Buffer.from(bytes), {
     headers: {
       "Content-Type": "application/pdf",

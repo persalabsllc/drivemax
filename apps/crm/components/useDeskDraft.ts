@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { deskDraftMatch } from "../lib/desk-draft-context";
 import type { QuoteValues } from "../lib/model";
 
 type Data = { draft: QuoteValues; description: string; quickInventory: string };
@@ -43,6 +44,7 @@ export function useDeskDraft(
   const [data, render] = useState(entry.data),
     [status, setStatus] = useState(entry.edited ? "Working draft" : "");
   const [loading, setLoading] = useState(live);
+  const [earlier, setEarlier] = useState<Data | null>(null);
   const mounted = useRef(true);
   const endpoint = "/api/desk-drafts/" + key;
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -105,11 +107,15 @@ export function useDeskDraft(
           const { draft } = await res.json();
           if (draft && !entry.edited) {
             entry.revision = draft.revision;
-            if (
-              draft.anchor === anchor &&
+            const match =
               draft.payload?.draft &&
               typeof draft.payload.description === "string"
-            ) {
+                ? deskDraftMatch(draft.anchor, anchor)
+                : null;
+            if (match === "earlier" && mounted.current) {
+              setEarlier(draft.payload);
+              setStatus("An earlier working draft is available");
+            } else if (match === "current") {
               entry.data = draft.payload;
               entry.edited = true;
               if (mounted.current) {
@@ -146,6 +152,7 @@ export function useDeskDraft(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   function change(patch: Partial<Data>) {
+    setEarlier(null);
     entry.data = { ...entry.data, ...patch };
     entry.edited = true;
     entry.counter++;
@@ -187,5 +194,15 @@ export function useDeskDraft(
     feedback("Proposal saved");
     return true;
   }
-  return { data, change, clear, status, loading, edited: entry.edited };
+  const recoverEarlier =
+    earlier && !entry.edited ? () => change(earlier) : undefined;
+  return {
+    data,
+    change,
+    clear,
+    status,
+    loading,
+    edited: entry.edited,
+    recoverEarlier,
+  };
 }

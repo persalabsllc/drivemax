@@ -247,7 +247,7 @@ export function MySignInSettings({
         feedback({
           message: demo
             ? "Demo email change is awaiting confirmation."
-            : "Follow the email confirmation instructions to finish this change.",
+            : "Email change requested.",
         });
       } else {
         feedback({
@@ -302,6 +302,13 @@ export function MySignInSettings({
           </button>
         )}
       </header>
+      {!demo && identity?.pendingEmail && (
+        <p className="ops-help">
+          Check your current and new inboxes for confirmation links. After opening
+          the links, return here and select <strong>Refresh sign-in details</strong> to
+          see which address is active.
+        </p>
+      )}
       {identityError && (
         <p className="my-sign-in-error" role="alert">
           {identityError}

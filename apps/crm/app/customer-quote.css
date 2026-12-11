@@ -342,7 +342,7 @@
     display: block !important;
     position: static !important;
     inset: auto;
-    width: auto;
+    width: 100%;
     max-width: none;
     height: auto;
     margin: 0;

@@ -20,6 +20,7 @@ test("workspace routes accept old links and enforce staff access", () => {
   assert.equal(readProfileTab("desking", "finance"), "Desking");
   assert.equal(readProfileTab("desking", "sales"), "Activity");
   assert.equal(readProfileTab("service", "sales"), "Activity");
+  assert.equal(readProfileTab("deal", "sales"), "Deal");
   assert.equal(readProfileTab("delivery", "sales"), "Delivery");
 });
 test("lookup resolves formatted phone numbers, exact VINs and authorized title cases", () => {

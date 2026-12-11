@@ -18,11 +18,30 @@ import {
 import { customerActivity } from "../lib/activity";
 import { demoAttention } from "../lib/attention";
 import { PriceQuotePrint } from "../components/PriceQuotePrint";
+import { CustomerTasks } from "../components/Communications";
 
 const org = "d5a1c100-0000-4000-8000-000000000001";
 const owner = "00000000-0000-4000-8000-000000000099";
 const sales = "00000000-0000-4000-8000-000000000098";
 const otherOrg = "00000000-0000-4000-8000-000000000097";
+
+test("the customer overview shows due work immediately and keeps future tasks in the upcoming list", () => {
+  const ws = demoWorkspace();
+  const due = { ...ws.tasks[0], due_date: dayKey(), title: "Current follow-up" };
+  const customer = ws.customers.find(c => c.id === due.customer_id)!;
+  ws.tasks = [
+    { ...due, id: "future", due_date: "9999-01-01", title: "Future follow-up" },
+    { ...due, id: "done", completed_at: new Date().toISOString(), title: "Completed follow-up" },
+    due,
+  ];
+  const markup = renderToStaticMarkup(createElement(CustomerTasks, { ws, customer, onTask() {} }));
+  const [visible, upcoming] = markup.split("<details");
+  assert.match(visible, /Current follow-up/);
+  assert.doesNotMatch(visible, /Future follow-up/);
+  assert.match(upcoming, /1 upcoming task/);
+  assert.match(upcoming, /Future follow-up/);
+  assert.doesNotMatch(markup, /Completed follow-up/);
+});
 
 test("new quotes use 25% and $114; saved quotes keep their figures, and presentation never changes the math", () => {
   assert.equal(defaultQuote.apr, 25);

@@ -7,6 +7,7 @@ import {
   type CallOutcome,
 } from "../lib/contact-outcomes";
 import { WebsiteActivity } from "./WebsiteActivity";
+import type { ProfileTab as Tab } from "../lib/workspace-navigation";
 import { canDesk } from "../lib/permissions";
 import { pricingForDeal } from "../lib/protection-pricing";
 import { FacebookThread } from "./FacebookThread";
@@ -28,7 +29,7 @@ import {
   Mail,
   Printer,
   DoorOpen,
-  LogOut,
+  MoreHorizontal,
   CheckCircle2,
   FileText,
   StickyNote,
@@ -53,7 +54,7 @@ import {
   visibleTasks,
 } from "../lib/model";
 import { personFromCustomer, fullName } from "../lib/people";
-import { Avatar, Badge, Modal, Empty } from "./ui";
+import { Badge, Modal } from "./ui";
 import { CustomerForm } from "./CustomerForm";
 import { CustomerLicense } from "./CustomerLicense";
 import { CoBuyerDialog } from "./CoBuyerPicker";
@@ -75,19 +76,6 @@ import dynamic from "next/dynamic";
 const SoldPack = dynamic(() => import("./SoldPack").then((m) => m.SoldPack), {
   ssr: false,
 });
-type Tab =
-  | "Activity"
-  | "Details"
-  | "Desking"
-  | "Insurance"
-  | "Texts"
-  | "Emails"
-  | "Facebook"
-  | "Website"
-  | "Follow-up"
-  | "Wish list"
-  | "Delivery"
-  | "Service";
 export function CustomerProfile({
   ws,
   customer,
@@ -134,7 +122,9 @@ export function CustomerProfile({
     active = opportunities.filter(opportunityOpen);
   const [selected, setSelected] = useState<string | null>(
       () =>
-        initialOpportunityId ?? active[0]?.id ?? opportunities[0]?.id ?? null,
+        initialOpportunityId === undefined
+          ? active[0]?.id ?? opportunities[0]?.id ?? null
+          : initialOpportunityId,
     ),
     [tab, setTab] = useState<Tab>(
       initialTab === "Desking" && (!canDesk(ws.member.role) || !opportunities.length)
@@ -157,6 +147,8 @@ export function CustomerProfile({
       | "pack-choice"
       | "mvr2"
       | "task"
+      | "contact"
+      | "activity-log"
       | null
     >(initialNewOpportunity ? "new-opportunity" : null),
     [packVariant, setPackVariant] = useState<"with-trade" | "without-trade">(
@@ -179,6 +171,8 @@ export function CustomerProfile({
     const trigger = window.history.state?.crmDeskTrigger;
     if (!trigger) return;
     const target = trigger === "menu" ? menuTrigger.current : deskTrigger.current;
+    const tools = target?.closest("details");
+    if (tools) tools.open = true;
     target?.focus();
   }, [tab]);
   const o = opportunities.find((o) => o.id === selected),
@@ -240,26 +234,24 @@ export function CustomerProfile({
     );
   const hasDesk = canDesk(ws.member.role);
   const groupTabs: { name: string; tabs: Tab[] }[] = [
-    { name: "Customer", tabs: ["Activity", "Details", "Wish list"] },
-    {
-      name: "Deal",
-      tabs: [
-        ...(o ? ["Delivery" as Tab] : []),
-        ...(o && hasDesk ? ["Desking" as Tab] : []),
-        "Insurance",
-        ...(manager ? ["Service" as Tab] : []),
-      ],
-    },
+    { name: "Overview", tabs: ["Activity"] },
+    { name: "Deal", tabs: ["Deal", "Delivery", "Desking", "Insurance", "Service"] },
     { name: "Conversations", tabs: ["Texts", "Emails", "Facebook", "Website"] },
     { name: "Follow-up", tabs: ["Follow-up"] },
+    { name: "Details", tabs: ["Details", "Wish list"] },
   ];
   const activeGroup =
     groupTabs.find((g) => g.tabs.includes(tab)) ?? groupTabs[0];
   function choose(id: string | null) {
     setSelected(id);
-    onNavigate?.(!id && tab === "Desking" ? "Activity" : tab, id);
+    const next = !id && (tab === "Desking" || tab === "Delivery") ? "Deal" : tab;
+    if (next !== tab) setTab(next);
+    onNavigate?.(next, id);
     setNote("");
-    if (!id && tab === "Desking") setTab("Activity");
+  }
+  function openLog(type: typeof kind) {
+    setKind(type);
+    setModal("activity-log");
   }
   return (
     <>
@@ -349,515 +341,420 @@ export function CustomerProfile({
         wide
         onClose={onClose}
       >
-        <div className="profile-overview">
-          <div className="profile-identity">
-            <div className="profile-top">
-              <CustomerLicense
-                customerId={customer.id}
-                name={customer.name}
-                demo={demo}
-              />
-              <div>
-                <h2>{customer.name}</h2>
-                <div className="profile-tags">
-                  <span
-                    className={
-                      active.length
-                        ? "active-opportunity-tag"
-                        : "no-opportunity-tag"
-                    }
-                  >
-                    {active.length
-                      ? `${active.length} active ${active.length === 1 ? "opportunity" : "opportunities"}`
-                      : "No active opportunity"}
-                  </span>
-                  <span>{customer.source}</span>
-                </div>
+        <header className="profile-header">
+          <div className="profile-top">
+            <CustomerLicense customerId={customer.id} name={customer.name} demo={demo} />
+            <div className="profile-identity">
+              <h2>{customer.name}</h2>
+              <div className="profile-contact">
+                <span><Phone size={14} />{customer.phone || "No phone added"}</span>
+                <span><Mail size={14} />{customer.email || "No email added"}</span>
               </div>
-            </div>
-            <div className="profile-contact">
-              <span>
-                <Phone size={14} />
-                {customer.phone || "No phone added"}
-              </span>
-              <span>
-                <Mail size={14} />
-                {customer.email || "No email added"}
-              </span>
-            </div>
-            <div className="profile-identity-actions">
-              <button
-                className="btn small"
-                onClick={() => setModal("customer")}
-              >
-                Edit customer
-              </button>
-              {manager && (
-                <button className="btn small" onClick={() => setModal("merge")}>
-                  Merge duplicate
-                </button>
-              )}
-            </div>
-          </div>
-          {requestedTestDrive && (
-            <button
-              className="btn primary small"
-              onClick={() => setAppointmentDialog("new")}
-            >
-              Confirm requested test drive
-              {preferredVisit ? " · " + preferredVisit : ""}
-            </button>
-          )}
-          <CustomerAppointments
-            ws={ws}
-            customer={customer}
-            onSchedule={() => setAppointmentDialog("new")}
-            onOpen={setAppointmentDialog}
-          />
-        </div>
-        {!!ws.customer_aliases?.some((a) => a.customer_id === customer.id) && (
-          <details className="customer-aliases">
-            <summary>Merged profile history</summary>
-            {ws.customer_aliases
-              .filter((a) => a.customer_id === customer.id)
-              .map((a) => (
-                <p key={a.id}>
-                  <strong>{a.name}</strong> ·{" "}
-                  {[a.phone, a.email].filter(Boolean).join(" · ") ||
-                    "No contact details"}
-                </p>
-              ))}
-          </details>
-        )}
-        {!!ws.opportunities.some((o) => o.co_buyer_id === customer.id) && (
-          <section className="co-buyer-relationships">
-            <h3>Deals as co-buyer</h3>
-            {ws.opportunities
-              .filter((o) => o.co_buyer_id === customer.id)
-              .map((related) => {
-                const buyer = ws.customers.find(
-                  (c) => c.id === related.customer_id,
-                );
-                return (
-                  buyer && (
-                    <button
-                      key={related.id}
-                      type="button"
-                      className="btn small"
-                      onClick={() => onOpenCustomer?.(buyer, related.id)}
-                    >
-                      {related.title} · {buyer.name} · {related.status}
-                    </button>
-                  )
-                );
-              })}
-          </section>
-        )}
-        <CustomerTasks ws={ws} customer={customer} onTask={setTaskAction} />
-
-        <section className="opportunity-section">
-          <h3>Opportunities</h3>
-          <div className="opportunity-list">
-            <button
-              className={
-                !selected ? "opportunity-chip selected" : "opportunity-chip"
-              }
-              aria-pressed={!selected}
-              onClick={() => choose(null)}
-            >
-              <span>General customer</span>
-              <small>Notes & communication</small>
-            </button>
-            {opportunities.map((item) => (
-              <button
-                className={`opportunity-chip ${item.id === selected ? "selected" : ""}`}
-                key={item.id}
-                aria-pressed={item.id === selected}
-                onClick={() => choose(item.id)}
-              >
-                <span>{item.title}</span>
-                <small>
-                  <Badge value={item.status} />
-                  {item.sold_on || dayKey(item.created_at)}
-                </small>
-              </button>
-            ))}
-          </div>
-          <button
-            className="btn primary small"
-            onClick={() => setModal("new-opportunity")}
-          >
-            <Plus size={15} />
-            New opportunity
-          </button>
-        </section>
-        {o && (
-          <div className="profile-deal-overview">
-            <div className="opportunity-summary">
-              <div>
-                <span className="eyebrow">DEAL JACKET</span>
-                <h3>{o.title}</h3>
-                <p>
-                  <Badge value={o.status} />
-                  {o.sold_on
-                    ? `Sold ${o.sold_on}`
-                    : o.status === "lost"
-                      ? o.lost_reason || "Closed without a sale"
-                      : o.source}
-                </p>
-              </div>
-              <div className="jacket-context">
-                <strong>
-                  {interestVehicle?.stock_number
-                    ? "Stock " + interestVehicle.stock_number
-                    : "Stock not linked"}
-                </strong>
-                <small>{interestVehicle?.vin || "VIN needed"}</small>
-                <small>
-                  Next ·{" "}
-                  {activeTask
-                    ? activeTask.title + " · " + activeTask.due_date
-                    : o.status === "sold"
-                      ? titleCase
-                        ? titleStatuses[titleCase.status]
-                        : "Review delivery file"
-                      : "Set next action"}
-                </small>
-                <div className="ops-actions">
-                  {hasDesk && (
-                    <button
-                      className="btn small"
-                      ref={deskTrigger}
-                      onClick={() => goTo("Desking")}
-                    >
-                      Desk
-                    </button>
-                  )}
-                  {hasDesk && (
-                    <button
-                      className="btn small"
-                      ref={menuTrigger}
-                      onClick={() => goTo("Desking", true)}
-                    >
-                      F&amp;I menu
-                    </button>
-                  )}
-                  <button
-                    className="btn small"
-                    onClick={() => goTo("Delivery")}
-                  >
-                    Delivery / funding
-                  </button>
-                  {titleCase && (
-                    <a
-                      className="btn small"
-                      href={"?view=title-clerk&case=" + titleCase.id}
-                    >
-                      Title file
-                    </a>
-                  )}
-                </div>
-              </div>
-              <label className="opportunity-assignee">
-                Assigned salesperson
-                <select
-                  value={o.assigned_to ?? ""}
-                  disabled={busy || !manager}
-                  onChange={(e) =>
-                    run(
-                      {
-                        type: "assign_opportunity",
-                        id: o.id,
-                        assigned_to: e.target.value || null,
-                      },
-                      "Salesperson and unfinished follow-ups updated",
-                    )
-                  }
-                >
-                  <option value="">Unassigned · manager queue</option>
-                  {ws.staff
-                    .filter((m) => m.active || m.id === o.assigned_to)
-                    .map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name}
-                        {!m.active ? " (inactive)" : ""}
-                      </option>
-                    ))}
-                </select>
-              </label>
-              {!closed && (
-                <button
-                  className="btn small"
-                  onClick={() => setModal("edit-opportunity")}
-                >
-                  Edit opportunity
-                </button>
-              )}
-            </div>
-            <div className="deal-co-buyer">
-              <div>
-                <strong>Co-buyer</strong>
-                <span>
-                  {co ? fullName(co) : "No co-buyer on this opportunity"}
+              <div className="profile-tags">
+                <span className={active.length ? "active-opportunity-tag" : "no-opportunity-tag"}>
+                  {active.length
+                    ? `${active.length} active ${active.length === 1 ? "opportunity" : "opportunities"}`
+                    : "No active opportunity"}
                 </span>
-                {closed && <small>Recorded when this deal closed</small>}
+                <span>{customer.source}</span>
               </div>
-              {o.co_buyer_id &&
-                ws.customers.some((c) => c.id === o.co_buyer_id) && (
+            </div>
+          </div>
+          <div className="profile-toolbar">
+            <button className="btn primary small" onClick={() => setModal("contact")}>
+              <MessageSquare size={15} />Contact
+            </button>
+            <button className="btn small" onClick={() => openLog("call")}>
+              <Phone size={14} />Log call
+            </button>
+            <button className="btn small" disabled={!manager && assigned !== me} onClick={() => setModal("task")}>
+              <Plus size={14} />Add task
+            </button>
+            {visit && <VisitCheckout ws={ws} visit={visit} busy={busy} run={run} />}
+            <details className="profile-menu"
+              onBlur={e => {
+                if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false;
+              }}
+              onKeyDown={e => {
+                if (e.key !== "Escape" || !e.currentTarget.open) return;
+                e.preventDefault();
+                e.stopPropagation();
+                e.currentTarget.open = false;
+                e.currentTarget.querySelector("summary")?.focus();
+              }}
+            >
+              <summary className="btn small"><MoreHorizontal size={15} />More</summary>
+              <div className="profile-menu-content" onClick={e => {
+                if (e.target instanceof Element && e.target.closest("button")) {
+                  const menu = e.currentTarget.closest("details");
+                  if (menu) { menu.open = false; menu.querySelector("summary")?.focus(); }
+                }
+              }}>
+                {!visit && (
                   <button
                     className="btn small"
+                    disabled={busy}
                     onClick={() =>
-                      onOpenCustomer?.(
-                        ws.customers.find((c) => c.id === o.co_buyer_id)!,
+                      run(
+                        {
+                          type: "check_in",
+                          customer_id: customer.id,
+                          opportunity_id: o && o.status !== "lost" ? o.id : null,
+                        },
+                        "Checked into the showroom",
                       )
                     }
                   >
-                    Open co-buyer profile
+                    <DoorOpen size={15} />
+                    Check in
                   </button>
                 )}
-              {!closed && (
-                <button
-                  className="btn small"
-                  disabled={busy || (!manager && assigned !== me)}
-                  onClick={() => setModal("co-buyer")}
-                >
-                  {co ? "Manage co-buyer" : "Add co-buyer"}
-                </button>
-              )}
-            </div>
+                <button className="btn small" onClick={() => setModal("customer")}>Edit customer</button>
+                {manager && <button className="btn small" onClick={() => setModal("merge")}>Merge duplicate</button>}
+              </div>
+            </details>
           </div>
-        )}
-        {o &&
-          !closed &&
-          ws.activities
-            .filter((a) => a.opportunity_id === o.id && a.repeat_inquiry_id)
-            .map((a) => (
-              <RepeatInquiryReview
-                key={a.id}
-                activity={a}
-                onReviewed={async (id) => {
-                  await onRefresh?.();
-                  setSelected(id);
-                }}
-              />
-            ))}
-        <div className="profile-actions">
-          {visit ? (
-            <VisitCheckout ws={ws} visit={visit} busy={busy} run={run} />
-          ) : (
-            <button
-              className="btn small"
-              disabled={busy}
-              onClick={() =>
-                run(
-                  {
-                    type: "check_in",
-                    customer_id: customer.id,
-                    opportunity_id: o && o.status !== "lost" ? o.id : null,
-                  },
-                  "Checked into the showroom",
-                )
-              }
-            >
-              <DoorOpen size={15} />
-              Check in
-            </button>
-          )}
-          <button
-            className="btn small"
-            disabled={!manager && assigned !== me}
-            onClick={() => setModal("task")}
-          >
-            <Plus size={14} />
-            Add task
-          </button>
-          <button
-            className="btn small"
-            onClick={() => {
-              goTo("Activity");
-              setKind("call");
-            }}
-          >
-            <Phone size={14} />
-            Log call
-          </button>
-          <button
-            className="btn small"
-            onClick={() => {
-              goTo("Activity");
-              setKind("email");
-            }}
-          >
-            <MessageSquare size={14} />
-            Communication
-          </button>
-          {o && (
-            <>
-              <button
-                className="btn small"
-                onClick={() => {
-                  setPackVariant(recommendedPack(o, jacketQuote(o, ws.quotes)));
-                  setModal("pack-choice");
-                }}
-              >
-                <Printer size={14} />
-                Print sold pack
-              </button>
-              <button className="btn small" onClick={() => setModal("mvr2")}>
-                <FileText size={14} />
-                Print MVR-2
-              </button>
-              {!closed && (
-                <>
-                  <button
-                    className="btn small success"
-                    onClick={() => setModal("sold")}
-                  >
-                    <CheckCircle2 size={14} />
-                    Mark sold
-                  </button>
-                  <button
-                    className="btn small"
-                    onClick={() => setModal("lost")}
-                  >
-                    Mark lost
-                  </button>
-                </>
-              )}
-            </>
-          )}
-        </div>
-        {o && (
-          <div className="profile-vehicles">
-            <button
-              type="button"
-              className="profile-vehicle-card interest-card"
-              aria-label="Edit vehicle of interest"
-              disabled={busy || closed}
-              onClick={() => setModal("edit-vehicle")}
-            >
-              <span className="vehicle-card-heading">
-                <small>VEHICLE OF INTEREST</small>
-                <Car size={19} aria-hidden="true" />
-              </span>
-              <strong>{o.vehicle_interest || "Not selected yet"}</strong>
-              <span className="vehicle-card-detail">
-                {[
-                  interestVehicle?.stock_number &&
-                    `Stock #${interestVehicle.stock_number}`,
-                  interestVehicle?.mileage != null &&
-                    `${interestVehicle.mileage.toLocaleString()} miles`,
-                ]
-                  .filter(Boolean)
-                  .join(" · ") || "Choose inventory or enter a vehicle"}
-              </span>
-              <span className="vehicle-card-action">
-                {closed ? (
-                  "Closed opportunity · read only"
-                ) : (
-                  <>
-                    <Pencil size={13} aria-hidden="true" />
-                    {o.vehicle_interest ? "Change vehicle" : "Select a vehicle"}
-                  </>
-                )}
-              </span>
-            </button>
-            <button
-              type="button"
-              className="profile-vehicle-card trade-card"
-              aria-label="Edit trade-in"
-              disabled={busy || closed}
-              onClick={() => setModal("edit-trade")}
-            >
-              <span className="vehicle-card-heading">
-                <small>TRADE-IN</small>
-                <ArrowLeftRight size={19} aria-hidden="true" />
-              </span>
-              <strong>{o.trade_vehicle || "No trade-in"}</strong>
-              <span className="vehicle-card-detail">
-                {o.trade
-                  ? `${o.trade.vin} · ${o.trade.mileage.toLocaleString()} miles`
-                  : "Add the customer's trade vehicle"}
-              </span>
-              <span className="vehicle-card-action">
-                {closed ? (
-                  "Closed opportunity · read only"
-                ) : (
-                  <>
-                    <Pencil size={13} aria-hidden="true" />
-                    {o.trade_vehicle ? "Edit trade details" : "Add a trade-in"}
-                  </>
-                )}
-              </span>
-            </button>
-          </div>
-        )}
-        {o && (
-          <div className="ops-deal-history">
-            {o.status === "sold" && manager && (
-              <button
-                className="btn small ops-danger"
-                onClick={() => {
-                  setUnwindReason("");
-                  setModal("unwind");
-                }}
-              >
-                Unwind sold deal
-              </button>
-            )}
-            {(ws.sales ?? [])
-              .filter((s) => s.opportunity_id === o.id)
-              .sort((a, b) => b.created_at.localeCompare(a.created_at))
-              .map((s) => (
-                <div key={s.id}>
-                  <span>
-                    {s.status === "sold" ? "Sold" : "Sold, then unwound"} ·{" "}
-                    {s.sold_on}
-                    {s.status === "unwound" ? " · " + s.unwind_reason : ""}
-                  </span>
-                  {manager && (
-                    <button
-                      className="btn small"
-                      onClick={() => setRecap(s.id)}
-                    >
-                      Deal recap / commissions
-                    </button>
-                  )}
-                </div>
+        </header>
+        <section className="profile-context" aria-label="Selected opportunity">
+          <label className="profile-context-field">
+            <span className="profile-field-label">Opportunity</span>
+            <select value={selected ?? ""} onChange={e => {
+              if (e.target.value === "new") setModal("new-opportunity");
+              else choose(e.target.value || null);
+            }}>
+              <option value="">General customer</option>
+              {opportunities.map(item => (
+                <option value={item.id} key={item.id}>
+                  {item.title} · {item.status.replaceAll("_", " ")} · {item.sold_on || dayKey(item.created_at)}
+                </option>
               ))}
+              <option value="new">+ New opportunity…</option>
+            </select>
+          </label>
+          <div className="profile-context-field">
+            <span className="profile-field-label">Vehicle of interest</span>
+            <strong>{o?.vehicle_interest || (o ? "Not selected" : "—")}</strong>
           </div>
-        )}
-        <div className="profile-tabs" aria-label="Customer workspace sections">
-          {groupTabs.map((group) => (
-            <button
-              key={group.name}
-              className={group === activeGroup ? "active" : ""}
-              onClick={() => goTo(group.tabs[0])}
-            >
+          <div className="profile-context-field">
+            <span className="profile-field-label">Stage</span>
+            {o ? <Badge value={o.status} /> : <span>—</span>}
+          </div>
+          {o ? (
+            <label className="profile-context-field opportunity-assignee">
+              <span className="profile-field-label">Assigned salesperson</span>
+              <select
+                value={o.assigned_to ?? ""}
+                disabled={busy || !manager}
+                onChange={(e) =>
+                  run(
+                    {
+                      type: "assign_opportunity",
+                      id: o.id,
+                      assigned_to: e.target.value || null,
+                    },
+                    "Salesperson and unfinished follow-ups updated",
+                  )
+                }
+              >
+                <option value="">Unassigned · manager queue</option>
+                {ws.staff
+                  .filter((m) => m.active || m.id === o.assigned_to)
+                  .map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                      {!m.active ? " (inactive)" : ""}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          ) : (
+            <div className="profile-context-field">
+              <span className="profile-field-label">Assigned salesperson</span>
+              <strong>{ws.staff.find(staff => staff.id === customer.assigned_to)?.name || "Unassigned"}</strong>
+            </div>
+          )}
+        </section>
+        <nav className="profile-nav" aria-label="Customer workspace sections">
+          {groupTabs.map(group => (
+            <button key={group.name} className={group === activeGroup ? "active" : ""}
+              aria-current={group === activeGroup ? "page" : undefined} onClick={() => goTo(group.tabs[0])}>
               {group.name}
             </button>
           ))}
-        </div>
-        {activeGroup.tabs.length > 1 && (
-          <div
-            className="profile-tabs jacket-subtabs"
-            aria-label={activeGroup.name + " views"}
-          >
-            {activeGroup.tabs.map((t) => (
-              <button
-                key={t}
-                className={t === tab ? "active" : ""}
-                onClick={() => goTo(t)}
-              >
-                {t}
-              </button>
-            ))}
+        </nav>
+        {(activeGroup.name === "Conversations" || activeGroup.name === "Details") && (
+          <div className="profile-panel-tools">
+            <label>{activeGroup.name === "Conversations" ? "Channel" : "View"}
+              <select value={tab} onChange={e => goTo(e.target.value as Tab)}>
+                {activeGroup.tabs.map(t => <option value={t} key={t}>{t === "Details" ? "Customer details" : t}</option>)}
+              </select>
+            </label>
+          </div>
+        )}
+        {activeGroup.name === "Deal" && tab !== "Deal" && (
+          <div className="profile-panel-tools">
+            <button className="text-btn" onClick={() => goTo("Deal")}>Back to deal overview</button>
           </div>
         )}
         {error && (
           <p className="form-error profile-error" role="alert">
             {error}
           </p>
+        )}
+        {tab === "Deal" && (
+          <div className="profile-deal-panel">
+            <div className="profile-deal-heading">
+              <div>
+                <h3>{o?.title || "General customer"}</h3>
+                {o ? (
+                  <p>
+                    {o.sold_on ? `Sold ${o.sold_on}`
+                      : o.status === "lost" ? o.lost_reason || "Closed without a sale" : o.source}
+                  </p>
+                ) : <p>Choose an opportunity to view its vehicle and deal actions.</p>}
+              </div>
+              <button className="btn small" onClick={() => setModal("new-opportunity")}>
+                <Plus size={14} />New opportunity
+              </button>
+              {o && !closed && (
+                <button className="btn small" onClick={() => setModal("edit-opportunity")}>Edit opportunity</button>
+              )}
+            </div>
+            {o && (
+              <>
+                <div className="profile-vehicles">
+                  <button
+                    type="button"
+                    className="profile-vehicle-card interest-card"
+                    aria-label="Edit vehicle of interest"
+                    disabled={busy || closed}
+                    onClick={() => setModal("edit-vehicle")}
+                  >
+                    <span className="vehicle-card-heading">
+                      <small>VEHICLE OF INTEREST</small>
+                      <Car size={19} aria-hidden="true" />
+                    </span>
+                    <strong>{o.vehicle_interest || "Not selected yet"}</strong>
+                    <span className="vehicle-card-detail">
+                      {[
+                        interestVehicle?.stock_number &&
+                          `Stock #${interestVehicle.stock_number}`,
+                        interestVehicle?.mileage != null &&
+                          `${interestVehicle.mileage.toLocaleString()} miles`,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ") || "Choose inventory or enter a vehicle"}
+                    </span>
+                    <span className="vehicle-card-action">
+                      {closed ? (
+                        "Closed opportunity · read only"
+                      ) : (
+                        <>
+                          <Pencil size={13} aria-hidden="true" />
+                          {o.vehicle_interest ? "Change vehicle" : "Select a vehicle"}
+                        </>
+                      )}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="profile-vehicle-card trade-card"
+                    aria-label="Edit trade-in"
+                    disabled={busy || closed}
+                    onClick={() => setModal("edit-trade")}
+                  >
+                    <span className="vehicle-card-heading">
+                      <small>TRADE-IN</small>
+                      <ArrowLeftRight size={19} aria-hidden="true" />
+                    </span>
+                    <strong>{o.trade_vehicle || "No trade-in"}</strong>
+                    <span className="vehicle-card-detail">
+                      {o.trade
+                        ? `${o.trade.vin} · ${o.trade.mileage.toLocaleString()} miles`
+                        : "Add the customer's trade vehicle"}
+                    </span>
+                    <span className="vehicle-card-action">
+                      {closed ? (
+                        "Closed opportunity · read only"
+                      ) : (
+                        <>
+                          <Pencil size={13} aria-hidden="true" />
+                          {o.trade_vehicle ? "Edit trade details" : "Add a trade-in"}
+                        </>
+                      )}
+                    </span>
+                  </button>
+                </div>
+                <div className="deal-co-buyer">
+                  <div>
+                    <strong>Co-buyer</strong>
+                    <span>
+                      {co ? fullName(co) : "No co-buyer on this opportunity"}
+                    </span>
+                    {closed && <small>Recorded when this deal closed</small>}
+                  </div>
+                  {o.co_buyer_id &&
+                    ws.customers.some((c) => c.id === o.co_buyer_id) && (
+                      <button
+                        className="btn small"
+                        onClick={() =>
+                          onOpenCustomer?.(
+                            ws.customers.find((c) => c.id === o.co_buyer_id)!,
+                          )
+                        }
+                      >
+                        Open co-buyer profile
+                      </button>
+                    )}
+                  {!closed && (
+                    <button
+                      className="btn small"
+                      disabled={busy || (!manager && assigned !== me)}
+                      onClick={() => setModal("co-buyer")}
+                    >
+                      {co ? "Manage co-buyer" : "Add co-buyer"}
+                    </button>
+                  )}
+                </div>
+                <div className="jacket-context">
+                  <small>
+                    {interestVehicle?.stock_number ? "Stock " + interestVehicle.stock_number : "Stock not linked"}
+                    {" · "}{interestVehicle?.vin || "VIN needed"}
+                  </small>
+                  <small>
+                    Next · {activeTask
+                      ? activeTask.title + " · " + activeTask.due_date
+                      : o.status === "sold"
+                        ? titleCase ? titleStatuses[titleCase.status] : "Review delivery file"
+                        : "Set next action"}
+                  </small>
+                </div>
+              </>
+            )}
+            <div className="profile-deal-tools">
+              <details>
+                <summary>Deal tools</summary>
+                <div className="ops-actions">
+                  {o && (
+                    <>
+                      {hasDesk && (
+                        <button
+                          className="btn small"
+                          ref={deskTrigger}
+                          onClick={() => goTo("Desking")}
+                        >
+                          Desk
+                        </button>
+                      )}
+                      {hasDesk && (
+                        <button
+                          className="btn small"
+                          ref={menuTrigger}
+                          onClick={() => goTo("Desking", true)}
+                        >
+                          F&amp;I menu
+                        </button>
+                      )}
+                      <button
+                        className="btn small"
+                        onClick={() => goTo("Delivery")}
+                      >
+                        Delivery / funding
+                      </button>
+                      {titleCase && (
+                        <a
+                          className="btn small"
+                          href={"?view=title-clerk&case=" + titleCase.id}
+                        >
+                          Title file
+                        </a>
+                      )}
+                    </>
+                  )}
+                  <button className="btn small" onClick={() => goTo("Insurance")}>Insurance</button>
+                  {manager && <button className="btn small" onClick={() => goTo("Service")}>Service</button>}
+                </div>
+              </details>
+              {o && (
+                <>
+                  <details>
+                    <summary>Print</summary>
+                    <div className="ops-actions">
+                      <button
+                        className="btn small"
+                        onClick={() => {
+                          setPackVariant(recommendedPack(o, jacketQuote(o, ws.quotes)));
+                          setModal("pack-choice");
+                        }}
+                      >
+                        <Printer size={14} />
+                        Print sold pack
+                      </button>
+                      <button className="btn small" onClick={() => setModal("mvr2")}>
+                        <FileText size={14} />
+                        Print MVR-2
+                      </button>
+                    </div>
+                  </details>
+                  {(!closed || (o.status === "sold" && manager) || ws.sales?.some(s => s.opportunity_id === o.id)) && (
+                    <details>
+                      <summary>Deal status and history</summary>
+                      {!closed && (
+                        <div className="ops-actions">
+                          <button
+                            className="btn small success"
+                            onClick={() => setModal("sold")}
+                          >
+                            <CheckCircle2 size={14} />
+                            Mark sold
+                          </button>
+                          <button
+                            className="btn small"
+                            onClick={() => setModal("lost")}
+                          >
+                            Mark lost
+                          </button>
+                        </div>
+                      )}
+                      <div className="ops-deal-history">
+                        {o.status === "sold" && manager && (
+                          <button
+                            className="btn small ops-danger"
+                            onClick={() => {
+                              setUnwindReason("");
+                              setModal("unwind");
+                            }}
+                          >
+                            Unwind sold deal
+                          </button>
+                        )}
+                        {(ws.sales ?? [])
+                          .filter((s) => s.opportunity_id === o.id)
+                          .sort((a, b) => b.created_at.localeCompare(a.created_at))
+                          .map((s) => (
+                            <div key={s.id}>
+                              <span>
+                                {s.status === "sold" ? "Sold" : "Sold, then unwound"} ·{" "}
+                                {s.sold_on}
+                                {s.status === "unwound" ? " · " + s.unwind_reason : ""}
+                              </span>
+                              {manager && (
+                                <button
+                                  className="btn small"
+                                  onClick={() => setRecap(s.id)}
+                                >
+                                  Deal recap / commissions
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                      </div>
+                    </details>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
         )}
         {tab === "Follow-up" && (
           <CustomerWorkflows
@@ -922,134 +819,85 @@ export function CustomerProfile({
           />
         )}
         {tab === "Activity" && (
-          <div className="profile-body">
-            <form
-              className="note-composer"
-              onSubmit={async (e) => {
-                e.preventDefault();
-                if (
-                  (
-                    await run(
-                      {
-                        type: "add_activity",
-                        customer_id: customer.id,
-                        opportunity_id: o?.id ?? null,
-                        kind,
-                        body:
-                          kind === "call" ? callNote(callOutcome, note) : note,
-                      },
-                      kind === "note" ? "Note added" : "Communication logged",
-                    )
-                  ).ok
-                )
-                  setNote("");
-              }}
-            >
-              <div className="composer-header">
-                <label htmlFor="profile-note">
-                  {o
-                    ? `Add to ${o.title}`
-                    : "Add a customer note or conversation"}
-                </label>
-                <select
-                  aria-label="Activity type"
-                  value={kind}
-                  onChange={(e) => setKind(e.target.value as typeof kind)}
-                >
-                  <option value="note">Note</option>
-                  <option value="call">Call log</option>
-                  <option value="email">Email log</option>
-                  <option value="sms">Text message log</option>
-                </select>
+          <div className="profile-overview-grid">
+            <section className="profile-history" aria-label="Recent customer activity">
+              <div className="profile-section-heading">
+                <div><h3>Recent activity</h3><p>Across all opportunities</p></div>
+                <button className="text-btn" onClick={() => openLog("note")}><Plus size={14} />Add note</button>
               </div>
-              {kind === "call" && (
-                <label>
-                  Call outcome
-                  <select
-                    value={callOutcome}
-                    onChange={(e) =>
-                      setCallOutcome(e.target.value as CallOutcome)
-                    }
-                  >
-                    {callOutcomes.map((x) => (
-                      <option key={x}>{x}</option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              {(kind === "email" || kind === "sms") && (
-                <p className="fine-print">
-                  Log a message sent outside the CRM. Open the customer’s
-                  message thread to compose a new one.
+              <div className="timeline">
+                {activities.map((a) => (
+                  <article key={a.id}>
+                    <span className={`timeline-dot ${a.kind}`}>
+                      {a.kind === "call" ? (
+                        <Phone size={14} />
+                      ) : a.kind === "system" ? (
+                        <CheckCircle2 size={14} />
+                      ) : a.kind === "note" ? (
+                        <StickyNote size={14} />
+                      ) : (
+                        <MessageSquare size={14} />
+                      )}
+                    </span>
+                    <div>
+                      <header>
+                        <strong>{a.label}</strong>
+                        <time>
+                          {new Date(a.created_at).toLocaleString("en-US", {
+                            timeZone: "America/New_York",
+                            month: "short",
+                            day: "numeric",
+                            hour: "numeric",
+                            minute: "2-digit",
+                          })}
+                        </time>
+                      </header>
+                      <p>{a.body}</p>
+                      <small>
+                        {a.context} · {a.created_by}
+                      </small>
+                    </div>
+                  </article>
+                ))}
+              </div>
+              {!activities.length && (
+                <p className="muted-copy">
+                  No customer activity yet.
                 </p>
               )}
-              <textarea
-                id="profile-note"
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                maxLength={8000}
-                placeholder={
-                  kind === "note"
-                    ? "Remember a detail or capture the next step…"
-                    : "Direction, outcome, and conversation details…"
-                }
-                required
-              />
-              <div>
-                <span>
-                  {o
-                    ? "Saved to this opportunity"
-                    : "Saved to the customer, outside an opportunity"}
-                </span>
+            </section>
+            <aside className="profile-rail">
+              <CustomerTasks ws={ws} customer={customer} onTask={setTaskAction} />
+              {requestedTestDrive && (
                 <button
                   className="btn primary small"
-                  disabled={busy || !note.trim()}
+                  onClick={() => setAppointmentDialog("new")}
                 >
-                  {kind === "note" ? "Add note" : "Save communication log"}
+                  Confirm requested test drive
+                  {preferredVisit ? " · " + preferredVisit : ""}
                 </button>
-              </div>
-            </form>
-            <h3 className="timeline-title">All activity</h3>
-            <div className="timeline">
-              {activities.map((a) => (
-                <article key={a.id}>
-                  <span className={`timeline-dot ${a.kind}`}>
-                    {a.kind === "call" ? (
-                      <Phone size={14} />
-                    ) : a.kind === "system" ? (
-                      <CheckCircle2 size={14} />
-                    ) : a.kind === "note" ? (
-                      <StickyNote size={14} />
-                    ) : (
-                      <MessageSquare size={14} />
-                    )}
-                  </span>
-                  <div>
-                    <header>
-                      <strong>{a.label}</strong>
-                      <time>
-                        {new Date(a.created_at).toLocaleString("en-US", {
-                          timeZone: "America/New_York",
-                          month: "short",
-                          day: "numeric",
-                          hour: "numeric",
-                          minute: "2-digit",
-                        })}
-                      </time>
-                    </header>
-                    <p>{a.body}</p>
-                    <small>
-                      {a.context} · {a.created_by}
-                    </small>
-                  </div>
-                </article>
-              ))}
-            </div>
-            {!activities.length && (
-              <p className="muted-copy">
-                No activity yet. Add the first note above.
-              </p>
-            )}
+              )}
+              <CustomerAppointments
+                ws={ws}
+                customer={customer}
+                onSchedule={() => setAppointmentDialog("new")}
+                onOpen={setAppointmentDialog}
+              />
+              {o &&
+                !closed &&
+                ws.activities
+                  .filter((a) => a.opportunity_id === o.id && a.repeat_inquiry_id)
+                  .map((a) => (
+                    <RepeatInquiryReview
+                      key={a.id}
+                      activity={a}
+                      onReviewed={async (id) => {
+                        await onRefresh?.();
+                        setSelected(id);
+                      }}
+                    />
+                  ))}
+            </aside>
           </div>
         )}
         {tab === "Details" && (
@@ -1058,6 +906,44 @@ export function CustomerProfile({
               <p className="history-notice">
                 Buyer information recorded when this opportunity closed.
               </p>
+            )}
+            {!!ws.customer_aliases?.some((a) => a.customer_id === customer.id) && (
+              <details className="customer-aliases">
+                <summary>Merged profile history</summary>
+                {ws.customer_aliases
+                  .filter((a) => a.customer_id === customer.id)
+                  .map((a) => (
+                    <p key={a.id}>
+                      <strong>{a.name}</strong> ·{" "}
+                      {[a.phone, a.email].filter(Boolean).join(" · ") ||
+                        "No contact details"}
+                    </p>
+                  ))}
+              </details>
+            )}
+            {!!ws.opportunities.some((o) => o.co_buyer_id === customer.id) && (
+              <section className="co-buyer-relationships">
+                <h3>Deals as co-buyer</h3>
+                {ws.opportunities
+                  .filter((o) => o.co_buyer_id === customer.id)
+                  .map((related) => {
+                    const buyer = ws.customers.find(
+                      (c) => c.id === related.customer_id,
+                    );
+                    return (
+                      buyer && (
+                        <button
+                          key={related.id}
+                          type="button"
+                          className="btn small"
+                          onClick={() => onOpenCustomer?.(buyer, related.id)}
+                        >
+                          {related.title} · {buyer.name} · {related.status}
+                        </button>
+                      )
+                    );
+                  })}
+              </section>
             )}
             <h3>Buyer</h3>
             <dl className="settings-list">
@@ -1198,6 +1084,119 @@ export function CustomerProfile({
           </div>
         )}
       </Modal>
+      )}
+      {modal === "contact" && (
+        <Modal title="Contact customer" subtitle={customer.name} onClose={() => setModal(null)}>
+          <div className="modal-form">
+            <button className="btn" onClick={() => {
+              setModal(null);
+              setCompose({channel: "sms", opportunity_id: o?.id ?? null});
+            }}><MessageSquare size={15} />Compose text</button>
+            <button className="btn" onClick={() => {
+              setModal(null);
+              setCompose({channel: "email", opportunity_id: o?.id ?? null});
+            }}><Mail size={15} />Compose email</button>
+            <button className="text-btn" onClick={() => openLog("email")}>Log outside communication</button>
+          </div>
+        </Modal>
+      )}
+      {modal === "activity-log" && (
+        <Modal
+          className="profile-log-modal"
+          title={kind === "call" ? "Log call" : kind === "note" ? "Add note" : "Log outside communication"}
+          subtitle={customer.name}
+          onClose={() => setModal(null)}
+        >
+          <form
+            className="note-composer"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (
+                (
+                  await run(
+                    {
+                      type: "add_activity",
+                      customer_id: customer.id,
+                      opportunity_id: o?.id ?? null,
+                      kind,
+                      body:
+                        kind === "call" ? callNote(callOutcome, note) : note,
+                    },
+                    kind === "note" ? "Note added" : "Communication logged",
+                  )
+                ).ok
+              ) {
+                setNote("");
+                setModal(null);
+              }
+            }}
+          >
+            <div className="composer-header">
+              <label htmlFor="profile-note">
+                {o
+                  ? `Add to ${o.title}`
+                  : "Add a customer note or conversation"}
+              </label>
+              <select
+                aria-label="Activity type"
+                value={kind}
+                onChange={(e) => setKind(e.target.value as typeof kind)}
+              >
+                <option value="note">Note</option>
+                <option value="call">Call log</option>
+                <option value="email">Email log</option>
+                <option value="sms">Text message log</option>
+              </select>
+            </div>
+            {kind === "call" && (
+              <label>
+                Call outcome
+                <select
+                  value={callOutcome}
+                  onChange={(e) =>
+                    setCallOutcome(e.target.value as CallOutcome)
+                  }
+                >
+                  {callOutcomes.map((x) => (
+                    <option key={x}>{x}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {(kind === "email" || kind === "sms") && (
+              <p className="fine-print">
+                Log a message sent outside the CRM. Open the customer’s
+                message thread to compose a new one.
+              </p>
+            )}
+            <textarea
+              id="profile-note"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              maxLength={8000}
+              placeholder={
+                kind === "note"
+                  ? "Remember a detail or capture the next step…"
+                  : "Direction, outcome, and conversation details…"
+              }
+              required
+            />
+            <div>
+              <span>
+                {o
+                  ? "Saved to this opportunity"
+                  : "Saved to the customer, outside an opportunity"}
+              </span>
+              <button
+                className="btn primary small"
+                disabled={busy || !note.trim()}
+              >
+                {kind === "note" ? "Add note" : "Save communication log"}
+              </button>
+            </div>
+          </form>
+          {error && <p className="form-error" role="alert">{error}</p>}
+        </Modal>
       )}
       {modal === "signing-documents" && o && hasDesk && (
         <DeskSigningDocuments ws={ws} customer={customer} opportunity={o} demo={demo} busy={busy} run={run} onClose={() => setModal(null)} />

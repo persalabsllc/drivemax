@@ -658,6 +658,57 @@ export function CustomerTasks({
     tasks = visibleTasks(ws)
       .filter((t) => t.customer_id === customer.id && isOpenTask(t))
       .sort((a, b) => a.due_date.localeCompare(b.due_date));
+  const dueTasks = tasks.filter(t => t.due_date <= today);
+  const upcoming = tasks.filter(t => t.due_date > today);
+
+  function taskButton(t: Task) {
+    const state =
+        t.due_date < today
+          ? "overdue"
+          : t.due_date === today
+            ? "today"
+            : "upcoming",
+      channel = taskChannel(t);
+    return (
+      <button
+        key={t.id}
+        className={`ops-task ${state}`}
+        onClick={() => onTask(t)}
+      >
+        <span className="ops-task-status">
+          {state === "overdue"
+            ? "Past due"
+            : state === "today"
+              ? "Due today"
+              : "Upcoming"}{" "}
+          · {t.due_date}
+        </span>
+        <strong>{t.title}</strong>
+        <small>
+          {channel === "sms" ? (
+            <MessageSquare size={13} />
+          ) : channel === "email" ? (
+            <Mail size={13} />
+          ) : channel === "call" ? (
+            <Phone size={13} />
+          ) : (
+            <FileText size={13} />
+          )}{" "}
+          {channel === "sms"
+            ? "Text"
+            : channel === "email"
+              ? "Email"
+              : channel === "call"
+                ? "Call"
+                : "Task"}{" "}
+          ·{" "}
+          {ws.staff.find((m) => m.id === t.assigned_to)?.name ??
+            "Unassigned"}
+        </small>
+      </button>
+    );
+  }
+
   return (
     <section className="ops-customer-tasks" aria-label="Open customer tasks">
       <div className="section-heading">
@@ -668,54 +719,14 @@ export function CustomerTasks({
           <p>Across all opportunities</p>
         </div>
       </div>
-      {tasks.length > 0 && (
-        <div className="ops-task-grid">
-          {tasks.map((t) => {
-            const state =
-                t.due_date < today
-                  ? "overdue"
-                  : t.due_date === today
-                    ? "today"
-                    : "upcoming",
-              channel = taskChannel(t);
-            return (
-              <button
-                key={t.id}
-                className={`ops-task ${state}`}
-                onClick={() => onTask(t)}
-              >
-                <span className="ops-task-status">
-                  {state === "overdue"
-                    ? "Past due"
-                    : state === "today"
-                      ? "Due today"
-                      : "Upcoming"}{" "}
-                  · {t.due_date}
-                </span>
-                <strong>{t.title}</strong>
-                <small>
-                  {channel === "sms" ? (
-                    <MessageSquare size={13} />
-                  ) : channel === "email" ? (
-                    <Mail size={13} />
-                  ) : (
-                    <Phone size={13} />
-                  )}{" "}
-                  {channel === "sms"
-                    ? "Text"
-                    : channel === "email"
-                      ? "Email"
-                      : channel === "call"
-                        ? "Call"
-                        : "Task"}{" "}
-                  ·{" "}
-                  {ws.staff.find((m) => m.id === t.assigned_to)?.name ??
-                    "Unassigned"}
-                </small>
-              </button>
-            );
-          })}
-        </div>
+      {dueTasks.length > 0 && (
+        <div className="ops-task-grid">{dueTasks.map(taskButton)}</div>
+      )}
+      {upcoming.length > 0 && (
+        <details className="profile-upcoming-tasks">
+          <summary>{upcoming.length} upcoming {upcoming.length === 1 ? "task" : "tasks"}</summary>
+          <div className="ops-task-grid">{upcoming.map(taskButton)}</div>
+        </details>
       )}
       {!tasks.length && (
         <p className="ops-help">No open tasks for this customer.</p>

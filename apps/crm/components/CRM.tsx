@@ -163,7 +163,7 @@ export default function CRM({
     [profileVersion, setProfileVersion] = useState(0),
     [stage, setStage] = useState("all"),
     [selected, setSelected] = useState<string | null>(null),
-    [selectedOpp, setSelectedOpp] = useState<string | null>(null),
+    [selectedOpp, setSelectedOpp] = useState<string | null>(),
     [profileNewOpportunity, setProfileNewOpportunity] = useState(false),
     [profileTab, setProfileTab] = useState<ProfileTab>("Activity"),
     [appointmentDialog, setAppointmentDialog] = useState<
@@ -253,7 +253,7 @@ export default function CRM({
         const deals = customerDeals.sort((a, b) => b.created_at.localeCompare(a.created_at));
         resolvedOpportunity = (deals.find(opportunityOpen) ?? deals[0])?.id ?? null;
       }
-      setSelectedOpp(resolvedOpportunity);
+      setSelectedOpp(opportunity === "general" ? null : resolvedOpportunity ?? undefined);
       const safeTab = tab === "Desking" && !resolvedOpportunity ? "Activity" : tab;
       setProfileTab(safeTab);
       if (params.get("tab")?.toLowerCase() === "desking") {
@@ -394,7 +394,9 @@ export default function CRM({
     const fromProfile = replace && tab === "Desking" && params.get("tab") !== "desking" && params.get("customer") === id;
     const previous = window.history.state;
     params.set("customer", id);
-    if (opportunityId) params.set("opportunity", opportunityId); else params.delete("opportunity");
+    if (opportunityId) params.set("opportunity", opportunityId);
+    else if (replace) params.set("opportunity", "general");
+    else params.delete("opportunity");
 
     if (fromProfile) {
       // Keep the exact deal and launcher on the entry that browser Back restores.
@@ -427,7 +429,7 @@ export default function CRM({
   function openCustomerId(id:string, opportunityId:string|null=null, tab:ProfileTab="Activity") {
     const safeTab=readProfileTab(tab,ws.member.role);
     profileRoute(id,opportunityId,safeTab);
-    setProfileNewOpportunity(false); setSelectedOpp(opportunityId); setSelected(id);
+    setProfileNewOpportunity(false); setSelectedOpp(opportunityId ?? undefined); setSelected(id);
     setProfileTab(safeTab); setProfileVersion(n=>n+1); setNote(""); setError("");
   }
   function openCustomer(c:Customer, opportunityId:string|null=null, tab:ProfileTab="Activity") {

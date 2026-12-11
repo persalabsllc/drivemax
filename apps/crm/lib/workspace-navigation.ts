@@ -30,6 +30,7 @@ export const viewKeys = {
 export type WorkspaceView = keyof typeof viewKeys;
 export const profileTabs = [
   "Activity",
+  "Deal",
   "Details",
   "Desking",
   "Insurance",

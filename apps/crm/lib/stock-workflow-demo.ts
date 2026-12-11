@@ -1,3 +1,4 @@
+import { matchesRecapStock, recapDateErrors } from "./recap-date-sources";
 import {
   canManage,
   dayKey,
@@ -37,6 +38,23 @@ export function demoStockWorkflow(
     throw Error("That appraisal has already been acquired.");
   if (p.type === "save_inventory") {
     const prior = ws.inventory.find((v) => v.id === p.id);
+    if (
+      prior &&
+      p.expected_acquired_on !== undefined &&
+      prior.acquired_on !== p.expected_acquired_on
+    )
+      throw Error("Record changed. Refresh before saving.");
+    if (
+      prior &&
+      p.vehicle.acquired_on !== prior.acquired_on &&
+      ws.sales?.some(
+        (sale) =>
+          sale.status === "sold" &&
+          matchesRecapStock(sale, prior) &&
+          p.vehicle.acquired_on > sale.sold_on,
+      )
+    )
+      throw Error(recapDateErrors.purchase);
     if (p.vehicle.status === "sold" && prior?.status !== "sold")
       throw Error(
         "Complete the retail sale in its deal, or record a wholesale disposition.",

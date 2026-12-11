@@ -1,5 +1,7 @@
 import { appointmentEmailTemplates, type WorkflowEvent } from "./workflows";
-import { emptyProgress } from "./sales-work";
+import { emptyPrep, emptyProgress } from "./sales-work";
+import { dayKey } from "./model";
+import { recapDateErrors } from "./recap-date-sources";
 export function seedSalesWorkspace(input: Workspace): Workspace {
   const s = structuredClone(input),
     stamp = new Date().toISOString();
@@ -139,9 +141,13 @@ export function seedSalesWorkspace(input: Workspace): Workspace {
   return s;
 }
 import type { Workspace, Command } from "./model";
-export function demoSalesWork(ws: Workspace, p: Command): Workspace | null {
+export function demoSalesWork(
+  ws: Workspace,
+  p: Command,
+  now = new Date(),
+): Workspace | null {
   const s = structuredClone(ws),
-    stamp = new Date().toISOString();
+    stamp = now.toISOString();
   if (p.type === "save_workflow_rule") {
     const rows = (s.workflow_rules ??= []),
       old = rows.find((r) => r.id === p.id);
@@ -208,24 +214,48 @@ export function demoSalesWork(ws: Workspace, p: Command): Workspace | null {
         revision: old ? old.revision + 1 : 0,
       },
     ];
-  } else if (p.type === "save_inventory_prep") {
-    const old = s.inventory_prep?.find((r) => r.id === p.id);
+  } else if (
+    p.type === "save_inventory_prep" ||
+    p.type === "save_stock_title_receipt"
+  ) {
+    if (!["owner", "manager"].includes(s.member.role))
+      throw Error("Manager access required");
+    const stock = s.inventory.find(
+      (v) => v.id === p.id && v.org_id === s.org.id,
+    );
+    if (!stock) throw Error("Vehicle unavailable");
+    const old = s.inventory_prep?.find(
+      (r) => r.id === p.id && r.org_id === s.org.id,
+    );
+    if ((old?.revision ?? 0) !== p.revision)
+      throw Error("Record changed. Refresh before saving.");
+    const prep = p.type === "save_inventory_prep" ? p.prep : (old ?? emptyPrep);
+    const date =
+      p.type === "save_stock_title_receipt"
+        ? p.received_on
+        : p.prep.title_received_on === undefined
+          ? (old?.title_received_on ?? null)
+          : p.prep.title_received_on;
+    if (date && date > dayKey(now)) throw Error(recapDateErrors.future);
+    if (
+      p.type === "save_stock_title_receipt" &&
+      date === (old?.title_received_on ?? null)
+    )
+      return s;
     s.inventory_prep = [
-      ...(s.inventory_prep ?? []).filter((r) => r.id !== p.id),
+      ...(s.inventory_prep ?? []).filter((r) => r !== old),
       {
-        ...p.prep,
+        ...prep,
+        title_received: !!date || prep.title_received,
+        title_received_on: date,
         id: p.id,
         org_id: s.org.id,
-        revision: old ? old.revision + 1 : 0,
+        revision: (old?.revision ?? 0) + 1,
         updated_at: stamp,
       },
     ];
-    if (p.sync_recon)
-      s.inventory = s.inventory.map((v) =>
-        v.id === p.id
-          ? { ...v, recon: p.prep.items.reduce((sum, i) => sum + i.amount, 0) }
-          : v,
-      );
+    if (p.type === "save_inventory_prep" && p.sync_recon)
+      stock.recon = p.prep.items.reduce((sum, i) => sum + i.amount, 0);
   } else return null;
   return s;
 }

@@ -1644,6 +1644,7 @@ export default function CRM({
           wide
         >
           <InventoryForm
+            sales={ws.sales}
             websiteConnected={alerts.feed.websiteInventory?.connected}
             onDelete={
               inventoryEdit && canManage(ws.member.role)

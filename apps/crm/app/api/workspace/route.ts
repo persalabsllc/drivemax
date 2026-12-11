@@ -1,3 +1,4 @@
+import { recapDateErrors } from "../../../lib/recap-date-sources";
 import { dealJacketErrors } from "../../../lib/deal-jacket";
 import { canRunCommand } from "../../../lib/permissions";
 import { commissionPlanConflict, commissionPlanErrors } from "../../../lib/team";
@@ -215,6 +216,7 @@ export async function POST(req: NextRequest) {
                           "Assigned salesperson or manager required",
                           "Record changed. Refresh before saving.",
                           ...titleErrors,
+                          ...Object.values(recapDateErrors),
                           ...customerLinkErrors,
                           "Manager access required for funding changes",
                           "Enter the funded date",
@@ -227,7 +229,7 @@ export async function POST(req: NextRequest) {
         },
         error.code === "42501"
           ? 403
-          : error.message === commissionPlanConflict
+          : error.code === "40001" || error.message === commissionPlanConflict
             ? 409
             : commissionPlanErrors.includes(error.message) ? 422 : 400,
       );

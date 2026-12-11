@@ -14,6 +14,7 @@ import type {
   Workspace,
 } from "./model";
 import type { CommissionPlan, CommissionPlanRule } from "./team";
+import type { RecapStockProjection } from "./recap-date-sources";
 import type { InventoryVehicle, Trade, VehicleDetails } from "./vehicles";
 import {
   calculateQuote,
@@ -150,6 +151,7 @@ export type Commission = z.infer<typeof commissionSchema> & {
   staff_name: string;
 };
 export type Sale = {
+  recap_stock?: RecapStockProjection;
   id: string;
   org_id: string;
   opportunity_id: string;

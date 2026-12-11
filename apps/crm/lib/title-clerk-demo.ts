@@ -1,3 +1,8 @@
+import {
+  recapStockId,
+  snapshotPurchaseDate,
+  recapDateErrors,
+} from "./recap-date-sources";
 import type { Command, Workspace } from "./model";
 import { dayKey } from "./model";
 import { titleValidation, calendarDays, type TitleCase } from "./title-clerk";
@@ -84,6 +89,7 @@ export function demoTitleClerk(
   if (
     ![
       "save_title_case",
+      "save_manual_title_dates",
       "save_title_amounts",
       "save_temp_tag",
       "attach_title_document",
@@ -94,16 +100,21 @@ export function demoTitleClerk(
     cmd = command;
   if (
     cmd.type !== "save_title_case" &&
+    cmd.type !== "save_manual_title_dates" &&
     cmd.type !== "save_title_amounts" &&
     cmd.type !== "save_temp_tag" &&
     cmd.type !== "attach_title_document"
   )
     return null;
   const c = ws.title_cases!.find(
-    (c) => c.id === (cmd.type === "save_temp_tag" ? cmd.case_id : cmd.id),
+    (c) =>
+      c.org_id === ws.org.id &&
+      c.id === (cmd.type === "save_temp_tag" ? cmd.case_id : cmd.id),
   );
   if (!c) throw Error("Title case unavailable");
-  const o = ws.opportunities.find((o) => o.id === c.opportunity_id);
+  const o = ws.opportunities.find(
+    (o) => o.id === c.opportunity_id && o.org_id === c.org_id,
+  );
   if (
     !["owner", "manager"].includes(ws.member.role) &&
     o?.assigned_to !== ws.member.staff_id
@@ -132,6 +143,47 @@ export function demoTitleClerk(
     c.revision++;
     c.updated_at = stamp;
     event = "DMV amounts reviewed";
+  } else if (cmd.type === "save_manual_title_dates") {
+    if (!["owner", "manager", "finance"].includes(ws.member.role))
+      throw Error(recapDateErrors.denied);
+    const sale = ws.sales?.find(
+      (s) =>
+        s.id === c.sale_id &&
+        s.org_id === c.org_id &&
+        s.opportunity_id === c.opportunity_id &&
+        s.customer_id === c.customer_id,
+    );
+    if (!sale || sale.status !== "sold")
+      throw Error("Unwound sale is read-only");
+    if (cmd.revision !== c.revision)
+      throw Error("Record changed. Refresh before saving.");
+    if (recapStockId(sale)) throw Error(recapDateErrors.linked);
+    if (cmd.purchase_on && snapshotPurchaseDate(sale))
+      throw Error(recapDateErrors.frozen);
+    if (cmd.purchase_on && cmd.purchase_on > sale.sold_on)
+      throw Error(recapDateErrors.purchase);
+    if (cmd.title_received_on && cmd.title_received_on > today)
+      throw Error(recapDateErrors.future);
+    const before = {
+      purchase_on: c.manual_purchase_on ?? null,
+      title_received_on: c.manual_title_received_on ?? null,
+      reference: c.manual_dates_reference ?? "",
+    };
+    const after = {
+      purchase_on: cmd.purchase_on,
+      title_received_on: cmd.title_received_on,
+      reference: cmd.reference ?? "",
+    };
+    if (JSON.stringify(before) === JSON.stringify(after)) return ws;
+    Object.assign(c, {
+      manual_purchase_on: after.purchase_on,
+      manual_title_received_on: after.title_received_on,
+      manual_dates_reference: after.reference,
+      revision: c.revision + 1,
+      updated_at: stamp,
+    });
+    event = "Manual acquisition dates reviewed";
+    detail = { before, after };
   } else if (cmd.type === "save_title_case") {
     if (cmd.revision !== c.revision)
       throw Error("Record changed. Refresh before saving.");

@@ -671,6 +671,7 @@ export const commandSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("save_inventory"),
     id: z.uuid().optional(),
+    expected_acquired_on: z.iso.date().optional(),
     vehicle: inventorySchema,
   }),
   z.object({
@@ -809,7 +810,7 @@ function demoCommandInner(
   if (titleResult) return titleResult;
   const appraisalResult = demoAppraisal(ws, parsed, now);
   if (appraisalResult) return appraisalResult;
-  const salesWorkResult = demoSalesWork(ws, parsed);
+  const salesWorkResult = demoSalesWork(ws, parsed, now);
   if (salesWorkResult) return salesWorkResult;
   const emailResult = demoEmailCommand(ws, parsed);
   if (emailResult) return emailResult;

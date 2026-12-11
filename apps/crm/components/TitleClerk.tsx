@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import {
   ArrowLeft,
@@ -38,6 +38,8 @@ import { demoTagStock } from "../lib/tag-register";
 import { jacketFiles } from "../lib/jacket-files";
 import { InspectionBundle } from "./InspectionBundle";
 import TagRegister from "./TagRegister";
+import { TitleDealJacketDates } from "./TitleDealJacketDates";
+import { formatRecapDate } from "../lib/recap-dmv-timeline";
 import { TitleAmountEditor } from "./TitleAmountEditor";
 import { titleFormGroups } from "../lib/title-form-catalog";
 import {
@@ -655,6 +657,8 @@ function TitleCaseDetail({
   const { ws, demo, busy, run, onCustomer } = props,
     today = dayKey(),
     active = isActiveTitle(ws, c);
+  const submissionField = useRef<HTMLInputElement>(null);
+  const tagTab = useRef<HTMLButtonElement>(null);
   const [tab, setTab] = useState("Checklist"),
     [draft, setDraft] = useState(() => titleValues(c)),
     [revision, setRevision] = useState(c.revision),
@@ -670,7 +674,11 @@ function TitleCaseDetail({
     }
   }, [c, dirty]);
   const customer = ws.customers.find((x) => x.id === c.customer_id),
-    opportunity = ws.opportunities.find((o) => o.id === c.opportunity_id);
+    opportunity = ws.opportunities.find((o) => o.id === c.opportunity_id),
+    sale = ws.sales?.find(s => s.id === c.sale_id && s.org_id === ws.org.id);
+  const canViewDates = canManage(ws.member.role) ||
+    (ws.member.role === "finance" && !!ws.member.staff_id &&
+      opportunity?.assigned_to === ws.member.staff_id && !!(sale?.snapshot || sale?.recap_stock));
   const amounts = titleAmounts(ws, c);
   const progress = checklistProgress(draft),
     stale = dirty && c.revision !== revision;
@@ -683,12 +691,15 @@ function TitleCaseDetail({
     change({
       status,
       ready_on: status === "ready" ? draft.ready_on || today : draft.ready_on,
-      submitted_on:
-        status === "at_dmv" ? draft.submitted_on || today : draft.submitted_on,
       completed_on: status === "complete" ? draft.completed_on || today : null,
     });
   }
   async function save() {
+    if (draft.status === "at_dmv" && !draft.submitted_on) {
+      setError("Enter the date the paperwork was delivered to DMV.");
+      submissionField.current?.focus();
+      return;
+    }
     const invalid =
       titleValidation(c, draft, today) ?? titleEvidenceError(draft);
     if (invalid) {
@@ -883,6 +894,7 @@ function TitleCaseDetail({
             return (
               <button
                 key={String(label)}
+                ref={label === "Temporary tags" ? tagTab : undefined}
                 aria-current={tab === label ? "page" : undefined}
                 onClick={() => setTab(String(label))}
               >
@@ -892,6 +904,11 @@ function TitleCaseDetail({
             );
           })}
         </nav>
+        {tab === "Checklist" && sale && canViewDates && (
+          <TitleDealJacketDates ws={ws} record={c} sale={sale} dirty={dirty}
+            busy={busy} run={run} onSubmission={() => submissionField.current?.focus()}
+            onTags={() => { setTab("Temporary tags"); tagTab.current?.focus(); }} />
+        )}
         {tab === "Checklist" && (
           <div className="tc-detail-grid">
             <div>
@@ -1064,6 +1081,7 @@ function TitleCaseDetail({
                 <label>
                   Paperwork status
                   <select
+                    aria-label="Paperwork status"
                     value={draft.status}
                     onChange={(e) => setStatus(e.target.value as TitleStatus)}
                   >
@@ -1074,6 +1092,9 @@ function TitleCaseDetail({
                     ))}
                   </select>
                 </label>
+                {draft.status === "at_dmv" && !draft.submitted_on && (
+                  <p className="tc-submission-prompt">Enter the actual delivery date in Delivered to DMV below.</p>
+                )}
                 {draft.status === "pending" && (
                   <label>
                     What are we waiting on?
@@ -1108,6 +1129,8 @@ function TitleCaseDetail({
                     <label key={key}>
                       {label}
                       <input
+                        ref={key === "submitted_on" ? submissionField : undefined}
+                        required={key === "submitted_on" && draft.status === "at_dmv"}
                         type="date"
                         min={c.sold_on}
                         max={today}
@@ -1328,6 +1351,22 @@ function eventSummary(e: TitleEvent): string[] {
       `Taxes: ${typeof before?.taxes === "number" ? fullMoney(before.taxes) : "Not recorded"} → ${fullMoney(Number(after.taxes))}`,
       String(after.note ?? ""),
     ];
+  if (e.event === "Manual acquisition dates reviewed" && after) {
+    const changes: string[] = [];
+    for (const [key, label] of [
+      ["purchase_on", "Dealership purchase date"],
+      ["title_received_on", "Incoming title received date"],
+    ] as const) {
+      if ((before?.[key] ?? null) !== (after[key] ?? null)) {
+        const previous = typeof before?.[key] === "string" ? before[key] : null;
+        const current = typeof after[key] === "string" ? after[key] : null;
+        changes.push(`${label}: ${formatRecapDate(previous)} → ${formatRecapDate(current)}`);
+      }
+    }
+    if (after.reference) changes.push("Deal jacket reference: " + String(after.reference));
+    else if (before?.reference) changes.push("Deal jacket reference cleared");
+    return changes;
+  }
   if (e.event === "Document filed")
     return [
       `${titleDocumentPurposes[e.detail.purpose as TitlePurpose] ?? "Document"}: ${String(e.detail.name ?? "")}`,

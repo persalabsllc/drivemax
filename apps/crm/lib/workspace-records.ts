@@ -1,4 +1,5 @@
 import { canDesk } from "./permissions";
+import { projectRecapStock } from "./recap-date-sources";
 import {
   canReadWorkspaceTable,
   restrictRecords,
@@ -64,6 +65,68 @@ export type WorkspaceRecords = Pick<
   Workspace,
   (typeof workspaceTables)[number]
 >;
+const saleSummaryColumns =
+  "id,org_id,opportunity_id,customer_id,sold_on,status,created_at,unwound_at,unwind_reason";
+const financeSaleColumns = [
+  saleSummaryColumns,
+  "op_stock:snapshot->opportunity->>inventory_id",
+  "op_vin:snapshot->opportunity->vehicle_details->>vin",
+  "op_number:snapshot->opportunity->vehicle_details->>stock_number",
+  "op_acquired:snapshot->opportunity->vehicle_details->>acquired_on",
+  "quote_stock:snapshot->quote->>inventory_id",
+  "quote_vin:snapshot->quote->vehicle_details->>vin",
+  "quote_number:snapshot->quote->vehicle_details->>stock_number",
+  "quote_acquired:snapshot->quote->vehicle_details->>acquired_on",
+].join(",");
+
+type FinanceSaleRow = {
+  sold_on: string;
+  op_stock: string | null;
+  op_vin: string | null;
+  op_number: string | null;
+  op_acquired: string | null;
+  quote_stock: string | null;
+  quote_vin: string | null;
+  quote_number: string | null;
+  quote_acquired: string | null;
+};
+function financeSaleSummary(row: FinanceSaleRow) {
+  const {
+    op_stock,
+    op_vin,
+    op_number,
+    op_acquired,
+    quote_stock,
+    quote_vin,
+    quote_number,
+    quote_acquired,
+    ...summary
+  } = row;
+  return {
+    ...summary,
+    recap_stock: projectRecapStock({
+      sold_on: row.sold_on,
+      snapshot: {
+        opportunity: {
+          inventory_id: op_stock,
+          vehicle_details: {
+            vin: op_vin,
+            stock_number: op_number,
+            acquired_on: op_acquired,
+          },
+        },
+        quote: {
+          inventory_id: quote_stock,
+          vehicle_details: {
+            vin: quote_vin,
+            stock_number: quote_number,
+            acquired_on: quote_acquired,
+          },
+        },
+      },
+    }),
+  };
+}
 export function readWorkspaceRecords(
   d: SupabaseClient,
   s: WorkspaceScope,
@@ -82,23 +145,33 @@ export async function readWorkspaceRecords(
   async function all(table: string) {
     if (!canReadWorkspaceTable(s.role, table)) return [];
     const rows: unknown[] = [];
+    const requested = tables.some((name) => name === table);
+    const identityColumns =
+      !requested && table === "opportunities"
+        ? "id,org_id,assigned_to"
+        : !requested && table === "title_cases"
+          ? "id,org_id,sale_id,opportunity_id"
+          : null;
     for (let start = 0; ; start += 1000) {
       let query = d
         .from("dmcrm_" + table)
         .select(
-          table === "report_runs"
-            ? "id,org_id,report_id,report_revision,name,definition,scheduled_for,trigger,state,attempts,snapshot,error,created_at,completed_at"
-            : table === "facebook_messages"
-              ? "id,org_id,customer_id,opportunity_id,body,referral,received_at"
-              : table === "sales" && !canManage(s.role)
-                ? "id,org_id,opportunity_id,customer_id,sold_on,status,created_at,unwound_at,unwind_reason"
-                : table === "staff" && !canManage(s.role)
-                  ? "id,org_id,user_id,name,email,role,active,created_at"
-                  : table === "deal_files"
-                    ? "id,org_id,customer_id,opportunity_id,inventory_id,name,kind,size,created_at,created_by,customer_name,stock_number,vin,vehicle_label,document_date,notes,retain_until,sha256"
-                    : table === "workflow_jobs"
-                      ? "id,org_id,rule_id,customer_id,opportunity_id,appointment_id,event,run_at,state,reason,message_id,task_id,created_at"
-                      : "*",
+          identityColumns ??
+            (table === "report_runs"
+              ? "id,org_id,report_id,report_revision,name,definition,scheduled_for,trigger,state,attempts,snapshot,error,created_at,completed_at"
+              : table === "facebook_messages"
+                ? "id,org_id,customer_id,opportunity_id,body,referral,received_at"
+                : table === "sales" && !canManage(s.role)
+                  ? s.role === "finance"
+                    ? financeSaleColumns
+                    : saleSummaryColumns
+                  : table === "staff" && !canManage(s.role)
+                    ? "id,org_id,user_id,name,email,role,active,created_at"
+                    : table === "deal_files"
+                      ? "id,org_id,customer_id,opportunity_id,inventory_id,name,kind,size,created_at,created_by,customer_name,stock_number,vin,vehicle_label,document_date,notes,retain_until,sha256"
+                      : table === "workflow_jobs"
+                        ? "id,org_id,rule_id,customer_id,opportunity_id,appointment_id,event,run_at,state,reason,message_id,task_id,created_at"
+                        : "*"),
         )
         .eq("org_id", s.org_id);
       if (table === "inventory" || table === "trades")
@@ -116,12 +189,25 @@ export async function readWorkspaceRecords(
         throw new Error(
           `CRM records unavailable (${table}: ${error.code || "unknown"})`,
         );
-      rows.push(...data);
+      if (table === "sales" && s.role === "finance") {
+        rows.push(
+          ...(data as unknown as FinanceSaleRow[]).map(financeSaleSummary),
+        );
+      } else rows.push(...data);
       if (data.length < 1000) break;
     }
     return rows;
   }
   const dependencies = new Set(tables);
+  if (
+    s.role === "finance" &&
+    tables.some((table) =>
+      ["sales", "title_cases", "title_events"].includes(table),
+    )
+  ) {
+    dependencies.add("opportunities");
+    dependencies.add("title_cases");
+  }
   if (tables.includes("buyer_preferences") || tables.includes("match_results"))
     dependencies.add("customers");
   if (

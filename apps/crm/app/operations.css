@@ -797,6 +797,7 @@
   }
   .ops-print-document .ops-recap-identity {
     grid-template-columns: 1fr 1fr;
+    padding: 7pt 0;
   }
   .ops-print-document .ops-recap-table {
     display: table;
@@ -816,9 +817,14 @@
   .ops-print-document .ops-recap-lines {
     font-size: 9px;
   }
+  .ops-print-document .ops-recap-lines > div {
+    padding: 1.25pt 0;
+  }
   .ops-print-document .ops-recap h2 {
     font-size: 10px;
-    padding: 6px 0;
+    margin: 4pt 0;
+    padding: 3pt 0;
+    break-after: avoid;
   }
   .ops-print-document .ops-recap-table td {
     font-size: 8px;
@@ -826,6 +832,8 @@
   }
   .ops-print-document .ops-recap footer {
     font-size: 8px;
+    margin-top: 4pt;
+    padding-top: 4pt;
   }
   .ops-print-document .ops-recap-table tr {
     break-inside: avoid;
@@ -1063,5 +1071,112 @@
     align-items: flex-start;
     gap: 12px;
     flex-wrap: wrap;
+  }
+}
+
+.recap-dmv {
+  margin: 12px 0 16px;
+}
+.recap-dmv h2 {
+  margin-bottom: 4px;
+}
+.recap-dmv table {
+  width: 100%;
+  min-width: 0;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.recap-dmv th,
+.recap-dmv td {
+  padding: 5px 8px;
+  border-top: 0;
+  font-size: inherit;
+  letter-spacing: normal;
+  text-transform: none;
+  text-align: left;
+  vertical-align: top;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.recap-dmv thead th {
+  border-bottom: 1px solid #cdd9e2;
+  background: #f5f7fa;
+  color: #405770;
+  font-size: 11px;
+}
+.recap-dmv thead th:first-child {
+  width: 22%;
+}
+.recap-dmv thead th:nth-child(2) {
+  width: 38%;
+}
+.recap-dmv tbody td,
+.recap-dmv tbody th {
+  border-bottom: 1px solid #e0e5e9;
+  color: #263748;
+  font-weight: 400;
+}
+.recap-dmv tbody th {
+  background: transparent;
+  font-weight: 600;
+}
+.recap-dmv time,
+.recap-dmv-tag {
+  font-variant-numeric: tabular-nums;
+}
+.recap-dmv .recap-dmv-missing {
+  color: #566779;
+}
+.recap-dmv-tag {
+  display: block;
+  font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  font-size: 1.04em;
+  line-height: 1.35;
+  letter-spacing: 0.025em;
+  word-break: break-all;
+}
+@media screen and (max-width: 540px) {
+  .recap-dmv table {
+    font-size: 11px;
+  }
+  .recap-dmv th, .recap-dmv td {
+    padding: 5px 4px;
+  }
+  .recap-dmv thead th:first-child {
+    width: 25%;
+  }
+  .recap-dmv thead th:nth-child(2) {
+    width: 37%;
+  }
+}
+@media print {
+  .recap-dmv {
+    margin: 6pt 0 8pt;
+  }
+  .ops-print-document .recap-dmv h2 {
+    margin: 0 0 3pt;
+  }
+  .recap-dmv table {
+    font-size: 9pt;
+  }
+  .recap-dmv thead {
+    display: table-header-group;
+  }
+  .recap-dmv thead th {
+    font-size: 8pt;
+  }
+  .recap-dmv thead th:first-child {
+    width: 20%;
+  }
+  .recap-dmv thead th:nth-child(2) {
+    width: 34%;
+  }
+  .recap-dmv th, .recap-dmv td {
+    padding: 2pt 4pt;
+  }
+  .recap-dmv tr {
+    break-inside: avoid;
   }
 }

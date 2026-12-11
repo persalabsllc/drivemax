@@ -67,6 +67,7 @@ export const staffCommands = [
   "complete_task",
 ] as const;
 export const financeCommands = [
+  "save_manual_title_dates",
   "accept_deal_quote",
   "save_quote",
   "convert_quick_quote",

@@ -60,6 +60,9 @@ export type TitleCase = {
   evidence?: Record<string, { file_id: string | null; reason: string }>;
   next_action_on: string | null;
   ready_on: string | null;
+  manual_purchase_on?: string | null;
+  manual_title_received_on?: string | null;
+  manual_dates_reference?: string;
   submitted_on: string | null;
   completed_on: string | null;
   revision: number;
@@ -161,6 +164,14 @@ export const titleClerkCommands = [
         .min(3, "Enter a reason for these DMV amounts")
         .max(1000),
     }),
+  }),
+  z.object({
+    type: z.literal("save_manual_title_dates"),
+    id: z.uuid(),
+    revision: z.number().int().nonnegative(),
+    purchase_on: z.iso.date().nullable(),
+    title_received_on: z.iso.date().nullable(),
+    reference: z.string().trim().max(250).optional(),
   }),
   z.object({
     type: z.literal("save_title_case"),

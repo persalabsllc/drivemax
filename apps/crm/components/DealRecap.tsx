@@ -1,5 +1,11 @@
 "use client";
-import { useState } from "react";
+import { useId, useState } from "react";
+import { recapDmvTimeline, formatRecapDate } from "../lib/recap-dmv-timeline";
+import {
+  projectRecapStock,
+  recapQuoteMatchesStock,
+} from "../lib/recap-date-sources";
+import { vehicleName } from "../lib/vehicles";
 import { Printer, Plus, Trash2 } from "lucide-react";
 import { commissionCategory, commissionTerms } from "./commission-terms";
 import { type Workspace, fullMoney, canManage, quoteMath } from "../lib/model";
@@ -34,13 +40,66 @@ function Lines({ rows }: { rows: [string, number | null | undefined][] }) {
     </dl>
   );
 }
+function DmvTimeline({ ws, sale }: { ws: Workspace; sale: Sale }) {
+  const heading = useId();
+  const milestones = recapDmvTimeline(ws, sale);
+  return (
+    <section className="recap-dmv" aria-labelledby={heading}>
+      <h2 id={heading}>DMV timeline</h2>
+      <table aria-labelledby={heading}>
+        <thead>
+          <tr>
+            <th scope="col">Date</th>
+            <th scope="col">Milestone</th>
+            <th scope="col">Details</th>
+          </tr>
+        </thead>
+        <tbody>
+          {milestones.map((row) => (
+            <tr key={row.key}>
+              <td>
+                {row.date ? (
+                  <time dateTime={row.date}>{formatRecapDate(row.date)}</time>
+                ) : (
+                  <span className="recap-dmv-missing">Not recorded</span>
+                )}
+              </td>
+              <th scope="row">{row.label}</th>
+              <td>
+                {row.tagNumber && (
+                  <strong
+                    className="recap-dmv-tag"
+                    aria-label={`Tag number ${row.tagNumber}`}
+                  >
+                    {row.tagNumber}
+                  </strong>
+                )}
+                {row.detail && <span>{row.detail}</span>}
+                {row.key === "tag" && (
+                  <span className="recap-dmv-missing">No marker recorded</span>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
 export function RecapDocument({ ws, sale }: { ws: Workspace; sale: Sale }) {
   const s = sale,
     q = s.snapshot.quote,
     v = q?.values,
     a = { ...emptyAccounting, ...s.accounting },
     m = saleMath(s, ws.commissions),
-    vehicle = q?.vehicle_details ?? s.snapshot.opportunity.vehicle_details,
+    opportunity = s.snapshot.opportunity,
+    vehicle = projectRecapStock(s),
+    vehicleLabel =
+      opportunity?.vehicle_interest?.trim() ||
+      (opportunity?.vehicle_details && vehicleName(opportunity.vehicle_details)) ||
+      (recapQuoteMatchesStock(s) && q?.vehicle?.trim()) ||
+      "Vehicle not recorded",
     commissions = (ws.commissions ?? []).filter((c) => c.sale_id === s.id),
     totals = v ? quoteMath(v) : null;
   return (
@@ -58,17 +117,17 @@ export function RecapDocument({ ws, sale }: { ws: Workspace; sale: Sale }) {
           <br />
           Sold {s.sold_on}
           <br />
-          Stock {vehicle?.stock_number || "Not recorded"}
+          Stock {vehicle.stock_number || "Not recorded"}
         </div>
       </header>
       <div className="ops-recap-identity">
         <strong>{s.snapshot.customer.name}</strong>
-        <span>{q?.vehicle || s.snapshot.opportunity.vehicle_interest}</span>
-        <span>VIN: {vehicle?.vin || "Not recorded"}</span>
+        <span>{vehicleLabel}</span>
+        <span>VIN: {vehicle.vin || "Not recorded"}</span>
         <span>
           Salesperson:{" "}
           {s.snapshot.salesperson?.name ||
-            ws.staff.find((x) => x.id === s.snapshot.opportunity.assigned_to)
+            ws.staff.find((x) => x.id === opportunity?.assigned_to)
               ?.name ||
             "Unassigned"}
         </span>
@@ -84,6 +143,7 @@ export function RecapDocument({ ws, sale }: { ws: Workspace; sale: Sale }) {
           remain visible for recovery.
         </p>
       )}
+      <DmvTimeline ws={ws} sale={s} />
       {!m.complete && (
         <p className="ops-incomplete">
           Incomplete accounting: enter a saved proposal and all vehicle/product
@@ -135,8 +195,8 @@ export function RecapDocument({ ws, sale }: { ws: Workspace; sale: Sale }) {
               ["Over allowance", Math.max(0, -m.adjustment)],
               [
                 "Payoff",
-                s.snapshot.opportunity.trade
-                  ? (v?.payoff ?? s.snapshot.opportunity.trade.payoff)
+                opportunity?.trade
+                  ? (v?.payoff ?? opportunity.trade.payoff)
                   : 0,
               ],
             ]}

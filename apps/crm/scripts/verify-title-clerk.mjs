@@ -184,6 +184,37 @@ export async function verifyTitleClerk(client) {
         )
       ).n === 1,
     );
+    // Historical upgrade tests also run this verifier against the pre-timeline schema.
+    const timeline = await one(
+      "select exists(select 1 from information_schema.columns where table_schema='public' and table_name='dmcrm_inventory_prep' and column_name='title_received_on') as installed",
+    );
+    if (timeline.installed) {
+      const stockId = randomUUID();
+      const vin = "1G" + stockId.replaceAll("-", "").slice(0, 15).toUpperCase();
+      await client.query(
+        "insert into public.dmcrm_inventory(id,org_id,vin,stock_number,year,make,model,mileage,cost,price,acquired_on,status) values($1,$2,$3,$4,2020,'Verification','Vehicle',50000,5000,7000,$5,'sold')",
+        [stockId, org, vin, "QA-" + stockId, dates.today],
+      );
+      await cmd({
+        type: "save_stock_title_receipt", id: stockId, revision: 0, received_on: dates.today,
+      });
+      check((await one(
+        "select title_received_on::text from public.dmcrm_inventory_prep where org_id=$1 and id=$2",
+        [org, stockId],
+      )).title_received_on === dates.today);
+      await cmd({
+        type: "save_manual_title_dates", id: c.id, revision: reviewed.revision,
+        purchase_on: dates.today, title_received_on: dates.today, reference: "Verification jacket",
+      });
+      const manual = await one(
+        "select manual_purchase_on::text,manual_title_received_on::text from public.dmcrm_title_cases where org_id=$1 and id=$2",
+        [org, c.id],
+      );
+      check(manual.manual_purchase_on === dates.today && manual.manual_title_received_on === dates.today);
+      check(JSON.stringify(await one(
+        "select snapshot,accounting from public.dmcrm_sales where id=$1", [c.sale_id],
+      )) === JSON.stringify(sale));
+    }
     await cmd({
       type: "unwind_sale",
       opportunity_id: oid,

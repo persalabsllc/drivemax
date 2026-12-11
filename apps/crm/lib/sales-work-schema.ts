@@ -122,6 +122,7 @@ export const prepSchema = z.object({
   assigned_to: z.uuid().nullable(),
   due_on: z.union([z.iso.date(), z.literal("")]),
   title_received: z.boolean(),
+  title_received_on: z.iso.date().nullable().optional(),
   blocker: z.string().trim().max(2000),
   body: z.string().trim().max(100),
   transmission: z.string().trim().max(100),
@@ -196,6 +197,12 @@ export const salesWorkCommands = [
     id: z.uuid(),
     revision: z.number().int().min(0),
     preferences: preferencesSchema,
+  }),
+  z.object({
+    type: z.literal("save_stock_title_receipt"),
+    id: z.uuid(),
+    revision: z.number().int().nonnegative(),
+    received_on: z.iso.date().nullable(),
   }),
   z.object({
     type: z.literal("save_inventory_prep"),

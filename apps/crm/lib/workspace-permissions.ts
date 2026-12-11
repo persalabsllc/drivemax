@@ -1,4 +1,5 @@
 import type { Workspace } from "./model";
+import { projectRecapStock } from "./recap-date-sources";
 import { canDesk, canManage, canReadDealFile } from "./permissions";
 
 export const managementTables = [
@@ -62,6 +63,18 @@ function withoutCosts<T>(value: T): T {
       .map(([key, v]) => [key, withoutCosts(v)]),
   ) as T;
 }
+function withoutManualTitleDates<T extends object>(record: T): T {
+  const copy: T & {
+    manual_purchase_on?: unknown;
+    manual_title_received_on?: unknown;
+    manual_dates_reference?: unknown;
+  } = { ...record };
+  delete copy.manual_purchase_on;
+  delete copy.manual_title_received_on;
+  delete copy.manual_dates_reference;
+  return copy;
+}
+
 export function restrictRecords<T extends Partial<Workspace>>(
   records: T,
   role: string,
@@ -98,6 +111,38 @@ export function restrictRecords<T extends Partial<Workspace>>(
   const ownedCustomers = new Set(result.customers?.filter(c => c.assigned_to === staffId).map(c => c.id));
   result.match_results = result.match_results?.filter(r => ownedCustomers.has(r.customer_id));
   result.tasks = result.tasks?.filter((t) => t.assigned_to === staffId);
+  const assignedTitleSales = new Set<string>();
+  const assignedTitleCases = new Set<string>();
+  if (role === "finance" && staffId) {
+    const assignments = new Set(result.opportunities
+      ?.filter(op => op.assigned_to === staffId)
+      .map(op => op.org_id + "/" + op.id));
+    for (const record of result.title_cases ?? []) {
+      const assignment = record.org_id + "/" + record.opportunity_id;
+      if (!assignments.has(assignment)) continue;
+      assignedTitleCases.add(record.org_id + "/" + record.id);
+      assignedTitleSales.add(assignment + "/" + record.sale_id);
+    }
+  }
+  result.title_cases = result.title_cases?.map(record =>
+    assignedTitleCases.has(record.org_id + "/" + record.id)
+      ? record
+      : withoutManualTitleDates(record),
+  );
+  result.title_events = result.title_events?.flatMap(event => {
+    if (assignedTitleCases.has(event.org_id + "/" + event.case_id)) return [event];
+    if (event.event === "Manual acquisition dates reviewed") return [];
+    if (event.event !== "Paperwork updated") return [event];
+    // Existing paperwork audit entries can contain a copy of the entire title case.
+    const detail = { ...event.detail };
+    for (const key of ["before", "after"]) {
+      const value = detail[key];
+      if (value && typeof value === "object" && !Array.isArray(value)) {
+        detail[key] = withoutManualTitleDates(value);
+      }
+    }
+    return [{ ...event, detail }];
+  });
   result.sales = result.sales?.map((sale) => {
     const {
       id,
@@ -110,6 +155,8 @@ export function restrictRecords<T extends Partial<Workspace>>(
       unwound_at,
       unwind_reason,
     } = sale;
+    const visibleStock = assignedTitleSales.has(org_id + "/" + opportunity_id + "/" + id)
+      && (sale.snapshot || sale.recap_stock);
     return {
       id,
       org_id,
@@ -120,6 +167,7 @@ export function restrictRecords<T extends Partial<Workspace>>(
       created_at,
       unwound_at,
       unwind_reason,
+      ...(visibleStock ? { recap_stock: projectRecapStock(sale) } : {}),
     } as typeof sale;
   });
   const assigned = new Set(

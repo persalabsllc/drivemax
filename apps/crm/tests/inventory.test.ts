@@ -2,6 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { InventoryForm } from "../components/Inventory";
+import { PrepEditor, stockTitleStatus } from "../components/InventoryPreparation";
+import { StockWorkspace } from "../components/StockWorkspace";
+import { emptyPrep } from "../lib/sales-work";
 import {
   commandSchema,
   defaultQuote,
@@ -17,6 +23,35 @@ import {
   type InventoryInput,
 } from "../lib/vehicles";
 import { deskingDefaults } from "../lib/desking";
+
+test("the stock record separates purchase, title review and the actual receipt date", () => {
+  const ws = demoWorkspace();
+  const vehicle = { ...ws.inventory[0], status: "sold" as const };
+  const run = async () => ({ ok: true });
+  const noop = () => {};
+  const prep = {
+    ...emptyPrep, id: vehicle.id, org_id: vehicle.org_id, revision: 4,
+    updated_at: vehicle.updated_at, title_received: true, title_received_on: null,
+  };
+  assert.equal(stockTitleStatus(prep), "Title received · Date unknown");
+  const form = renderToStaticMarkup(createElement(InventoryForm, {
+    existing: vehicle, busy: false, demo: true, error: "", submit: run,
+  }));
+  assert.match(form, /Vehicle purchase date/);
+  assert.match(form, new RegExp(vehicle.acquired_on));
+  const prepEditor = renderToStaticMarkup(createElement(PrepEditor, {
+    ws, vehicle, saved: prep, busy: false, run, close: noop,
+  }));
+  assert.match(prepEditor, /Date dealer received title<input[^>]+value=""/);
+  const stock = (role: string) => renderToStaticMarkup(createElement(StockWorkspace, {
+    ws: { ...ws, member: { ...ws.member, role }, inventory_prep: [prep] },
+    vehicle, run, busy: false, demo: true, onEdit: noop, onOpenDeal: noop, onClose: noop,
+  }));
+  assert.match(stock("manager"), /Record title receipt date/);
+  assert.doesNotMatch(stock("finance"), /Record title receipt date/);
+  assert.equal(stockTitleStatus({ ...prep, title_received_on: "2025-01-07" }), "Title received · 2025-01-07");
+});
+
 const car: InventoryInput = {
   vin: "1HGCM82633A004352",
   stock_number: "DM-101",

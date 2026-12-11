@@ -36,7 +36,7 @@ import {
   completeDocument,
   PendingDocumentError,
 } from "../lib/document-upload";
-import { PrepEditor } from "./InventoryPreparation";
+import { PrepEditor, stockTitleStatus, TitleReceiptDateField } from "./InventoryPreparation";
 
 type Run = (c: Command, msg?: string) => Promise<{ ok: boolean }>;
 export function StockWorkspace({
@@ -59,10 +59,13 @@ export function StockWorkspace({
   onClose: () => void;
 }) {
   const [form, setForm] = useState<
-    "invoice" | "wholesale" | "reverse" | "price" | null
+    "invoice" | "wholesale" | "reverse" | "price" | "titleDate" | null
   >(null);
   const [source, setSource] = useState<StockEntry | null>(null);
   const [prepOpen, setPrepOpen] = useState(false);
+  const [titleReceipt, setTitleReceipt] = useState<{
+    date: string | null; original: string | null; revision: number;
+  }>({ date: null, original: null, revision: 0 });
   const [error, setError] = useState("");
   const [recapOpen, setRecapOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -121,7 +124,7 @@ export function StockWorkspace({
     live = ["in_stock", "pending"].includes(v.status);
   const entries = stockEntries(ws, v.id),
     wholesale = openDisposition(entries);
-  const prep = ws.inventory_prep?.find((p) => p.id === v.id),
+  const prep = ws.inventory_prep?.find((p) => p.id === v.id && p.org_id === v.org_id),
     link = ws.website_inventory?.find((l) => l.inventory_id === v.id);
   const opportunities = ws.opportunities.filter(
     (o) =>
@@ -149,6 +152,10 @@ export function StockWorkspace({
     setForm(kind);
     setReceipt(null);
     setSource(entry ?? null);
+    if (kind === "titleDate") {
+      const date = prep?.title_received_on ?? null;
+      setTitleReceipt({ date, original: date, revision: prep?.revision ?? 0 });
+    }
     setRequestId(crypto.randomUUID());
     setError("");
   }
@@ -158,7 +165,18 @@ export function StockWorkspace({
       str = (k: string) => String(f.get(k) ?? "").trim();
     const base = { inventory_id: v.id, request_id: requestId };
     let command: Command;
-    if (form === "invoice")
+    if (form === "titleDate") {
+      if (titleReceipt.date && titleReceipt.date > dayKey()) {
+        setError("Enter a title receipt date on or before today.");
+        return;
+      }
+      command = {
+        type: "save_stock_title_receipt",
+        id: v.id,
+        revision: titleReceipt.revision,
+        received_on: titleReceipt.date,
+      };
+    } else if (form === "invoice")
       command = {
         type: "post_stock_cost",
         ...base,
@@ -280,7 +298,7 @@ export function StockWorkspace({
             <h3>Preparation</h3>
             <p>
               {prepStages[prep?.stage ?? "intake"]} ·{" "}
-              {prep?.title_received ? "Title received" : "Title needs review"} ·{" "}
+              {stockTitleStatus(prep)} ·{" "}
               {ws.staff.find((s) => s.id === prep?.assigned_to)?.name ??
                 "Unassigned"}
               {prep?.due_on && " · Due " + prep.due_on}
@@ -290,6 +308,11 @@ export function StockWorkspace({
                 <strong>Blocked by </strong>
                 {prep.blocker}
               </p>
+            )}
+            {manager && !live && (
+              <button className="btn small" onClick={() => openForm("titleDate")}>
+                {prep?.title_received_on ? "Correct title receipt date" : "Record title receipt date"}
+              </button>
             )}
             {manager && (
               <p>
@@ -522,11 +545,25 @@ export function StockWorkspace({
               wholesale: "Record wholesale disposition",
               reverse: "Reverse stock entry",
               price: "Review advertised price",
+              titleDate: "Dealer title receipt",
             }[form]
           }
           onClose={() => setForm(null)}
         >
           <form className="workflow-editor" onSubmit={submit}>
+            {form === "titleDate" && (
+              <>
+                <TitleReceiptDateField
+                  value={titleReceipt.date}
+                  onChange={(date) => setTitleReceipt({ ...titleReceipt, date })}
+                />
+                <p className="work-note">
+                  {titleReceipt.original && !titleReceipt.date
+                    ? "Saving clears the receipt date on this vehicle’s deal recap."
+                    : "A recorded date marks the title as received and appears on the deal recap."}
+                </p>
+              </>
+            )}
             {form === "invoice" && (
               <>
                 <label>
@@ -635,7 +672,7 @@ export function StockWorkspace({
                 />
               </label>
             )}
-            {form !== "invoice" && (
+            {form !== "invoice" && form !== "titleDate" && (
               <label>
                 Reason
                 <input name="reason" maxLength={250} required />
@@ -644,7 +681,7 @@ export function StockWorkspace({
             {error && <p role="alert">{error}</p>}
             <button
               className="btn primary"
-              disabled={busy || uploading || !!receipt?.pending}
+              disabled={busy || uploading || !!receipt?.pending || (form === "titleDate" && titleReceipt.date === titleReceipt.original)}
             >
               Save
             </button>

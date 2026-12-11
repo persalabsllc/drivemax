@@ -19,6 +19,8 @@ import {
   type WebsiteInventoryLink,
 } from "../lib/website-inventory";
 import { StockWorkspace } from "./StockWorkspace";
+import { matchesRecapStock, recapDateErrors } from "../lib/recap-date-sources";
+import type { Sale } from "../lib/operations";
 import {
   soldException,
   stockEntries,
@@ -393,6 +395,7 @@ export function InventoryView({
 }
 export function InventoryForm({
   existing,
+  sales = [],
   busy,
   error,
   demo,
@@ -403,12 +406,14 @@ export function InventoryForm({
   websiteConnected?: boolean;
   onDelete?: (reason: string) => Promise<boolean>;
   existing: InventoryVehicle | null;
+  sales?: readonly Sale[];
   busy: boolean;
   error: string;
   demo: boolean;
   submit: (p: Extract<Command, { type: "save_inventory" }>) => Promise<unknown>;
 }) {
   const [printing, setPrinting] = useState(false);
+  const [originalPurchaseDate] = useState(existing?.acquired_on);
   const [v, setV] = useState(() => ({
       ...vehicleDraft(existing),
       recon: String(existing?.recon ?? 0),
@@ -416,6 +421,13 @@ export function InventoryForm({
     })),
     [status, setStatus] = useState(existing?.status ?? "in_stock"),
     [localError, setLocalError] = useState("");
+  const saleDate = existing
+    ? sales.filter((sale) => sale.status === "sold" && matchesRecapStock(sale, existing))
+        .map((sale) => sale.sold_on).sort()[0]
+    : undefined;
+  const today = dayKey();
+  const unchangedLegacyDate = saleDate && originalPurchaseDate === v.acquired_on && v.acquired_on > saleDate;
+  const purchaseLimit = saleDate && saleDate < today && !unchangedLegacyDate ? saleDate : today;
   return (
     <>
       <form
@@ -430,14 +442,18 @@ export function InventoryForm({
             setLocalError(parsed.error.issues[0].message);
             return;
           }
-          if (parsed.data.acquired_on > dayKey()) {
+          if (parsed.data.acquired_on > today) {
             setLocalError("Acquisition date cannot be in the future.");
+            return;
+          }
+          if (parsed.data.acquired_on > purchaseLimit) {
+            setLocalError(recapDateErrors.purchase);
             return;
           }
           setLocalError("");
           await submit({
             type: "save_inventory",
-            ...(existing ? { id: existing.id } : {}),
+            ...(existing ? { id: existing.id, expected_acquired_on: originalPurchaseDate } : {}),
             vehicle: parsed.data,
           });
         }}
@@ -553,11 +569,11 @@ export function InventoryForm({
             </label>
           ))}
           <label>
-            Acquired on
+            Vehicle purchase date
             <input
               type="date"
               value={v.acquired_on}
-              max={dayKey()}
+              max={purchaseLimit}
               required
               onChange={(e) => setV({ ...v, acquired_on: e.target.value })}
             />

@@ -18,6 +18,7 @@ import {
 import { daysOnHand, vehicleName } from "../lib/vehicles";
 import { PrintDocument } from "./PrintDocument";
 import { DealRecap } from "./DealRecap";
+import { commissionCategory, commissionTerms } from "./commission-terms";
 import type { RunCommand } from "./Communications";
 type Report =
   | "sales"
@@ -336,6 +337,7 @@ function AccountingReports({
       "Sold date",
       "Customer / vehicle",
       "Category",
+      "Calculation",
       "Deal status",
       "Earned",
       "Paid to date",
@@ -361,7 +363,8 @@ function AccountingReports({
           (s.snapshot?.customer?.name ?? cust?.name ?? "Customer") +
             " · " +
             (s.snapshot?.quote?.vehicle ?? op?.vehicle_interest ?? ""),
-          c.category.toUpperCase(),
+          commissionCategory(c.category),
+          commissionTerms(c),
           s.status,
           c.pending && s.status === "sold" ? "Pending costs" : fmt(earned),
           fmt(c.paid_amount),
@@ -387,7 +390,7 @@ function AccountingReports({
       { label: "Balance / (recovery)", value: fmt(earned - paid) },
     ];
     note =
-      "Period is based on the deal’s sold date, including both endpoints. Paid to date is cumulative for those deals, not payments made during the selected period. Unwound deals earn zero; money already paid remains as a recovery balance. New deals default to 25% of front gross excluding doc fee and pack, plus 5% of F&I gross. Pending costs are excluded from earned totals. Manual overrides are available in each deal recap.";
+      "The reporting period uses the sold date. Paid to date includes all payments on those deals. Each row shows the calculation recorded for its recipient. Earned totals exclude pending commissions. Unwound deals earn zero and retain any amount paid as a recovery balance.";
   } else if (report === "wholesale") {
     headers = [
       "Wholesale date",

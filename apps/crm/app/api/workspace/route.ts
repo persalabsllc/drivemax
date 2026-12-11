@@ -1,5 +1,6 @@
 import { dealJacketErrors } from "../../../lib/deal-jacket";
 import { canRunCommand } from "../../../lib/permissions";
+import { commissionPlanConflict, commissionPlanErrors } from "../../../lib/team";
 import { claimErrors } from "../../../lib/protection-claims";
 import { pricingErrors } from "../../../lib/protection-pricing";
 import { protectionErrors } from "../../../lib/protection";
@@ -140,6 +141,7 @@ export async function POST(req: NextRequest) {
                           ...claimErrors,
                           ...pricingErrors,
                           ...stockErrors,
+                          ...commissionPlanErrors,
                           ...managementErrors,
                           duplicateError,
                           "Appraisal changed in another session. Reload before saving.",
@@ -223,7 +225,11 @@ export async function POST(req: NextRequest) {
                       ? error.message
                       : "The change could not be saved. Refresh and try again.",
         },
-        error.code === "42501" ? 403 : 400,
+        error.code === "42501"
+          ? 403
+          : error.message === commissionPlanConflict
+            ? 409
+            : commissionPlanErrors.includes(error.message) ? 422 : 400,
       );
     after(async () => {
       await Promise.all([

@@ -5,6 +5,7 @@ type Table = (typeof workspaceTables)[number];
 // Cross-department work (such as closing a deal) refreshes the complete workspace.
 // Small writes and background report status checks can load just their related records.
 export const refreshGroups = {
+  team: ["staff"],
   reports: ["report_runs", "saved_reports", "management_events"],
   tasks: ["tasks", "activities", "sales_events"],
   conversations: [
@@ -22,6 +23,8 @@ export function refreshAfterCommand(
   type: Command["type"],
 ): RefreshGroup | "all" {
   switch (type) {
+    case "save_staff_commission_plan":
+      return "team";
     case "complete_task":
     case "create_task":
       return "tasks";

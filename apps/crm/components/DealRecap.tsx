@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { Printer, Plus, Trash2 } from "lucide-react";
+import { commissionCategory, commissionTerms } from "./commission-terms";
 import { type Workspace, fullMoney, canManage, quoteMath } from "../lib/model";
 import {
   type Sale,
@@ -12,7 +13,7 @@ import {
   productKinds,
   accountingSchema,
   commissionSchema,
-  calculatedCommission,
+  commissionForRecipient,
   newDefaultCommissions,
   sum,
 } from "../lib/operations";
@@ -224,6 +225,7 @@ export function RecapDocument({ ws, sale }: { ws: Workspace; sale: Sale }) {
           <tr>
             <th>Team member</th>
             <th>Type</th>
+            <th>Calculation</th>
             <th>Earned</th>
             <th>Paid to date</th>
             <th>Last paid date</th>
@@ -233,7 +235,8 @@ export function RecapDocument({ ws, sale }: { ws: Workspace; sale: Sale }) {
           {commissions.map((c) => (
             <tr key={c.id}>
               <td>{c.staff_name}</td>
-              <td>{c.category.toUpperCase()}</td>
+              <td>{commissionCategory(c.category)}</td>
+              <td>{commissionTerms(c)}</td>
               <td>
                 {s.status === "sold" && c.pending
                   ? "Pending costs"
@@ -245,7 +248,7 @@ export function RecapDocument({ ws, sale }: { ws: Workspace; sale: Sale }) {
           ))}
           {!commissions.length && (
             <tr>
-              <td colSpan={5}>No commissions entered.</td>
+              <td colSpan={6}>No commissions entered.</td>
             </tr>
           )}
         </tbody>
@@ -256,10 +259,9 @@ export function RecapDocument({ ws, sale }: { ws: Workspace; sale: Sale }) {
         </p>
       )}
       <footer>
-        Gross excludes tax, title fees, trade payoff and down payment. Doc fees
-        remain income but are excluded from commissions; pack also reduces the
-        front commission basis. Net shown is deal contribution after entered
-        commissions, before dealership overhead and income taxes.
+        Gross excludes tax, title fees, trade payoff and cash down. Front-gross
+        percentage plans exclude the doc fee and pack. Net is deal contribution
+        after earned commissions, before dealership overhead and income taxes.
       </footer>
     </div>
   );
@@ -345,10 +347,16 @@ function AccountingEditor({
     vehicle_cost: sale.accounting.vehicle_cost ?? v?.cost ?? null,
     recon: sale.accounting.recon ?? v?.recon ?? null,
   });
+  const recorded = (ws.commissions ?? []).filter((c) => c.sale_id === sale.id);
+  const original = new Map(recorded.map((c) => [c.id, c]));
+  const [newRecipient, setNewRecipient] = useState(
+    sale.snapshot.salesperson?.id ??
+      sale.snapshot.opportunity.assigned_to ??
+      "",
+  );
+  const recipient = ws.staff.find((person) => person.id === newRecipient);
   const [entries, setEntries] = useState(
-      (ws.commissions ?? [])
-        .filter((c) => c.sale_id === sale.id)
-        .map((c) => ({ ...c, paid_on: c.paid_on ?? "" })),
+      recorded.map((c) => ({ ...c, paid_on: c.paid_on ?? "" })),
     ),
     [error, setError] = useState("");
   const moneyField = (
@@ -378,15 +386,8 @@ function AccountingEditor({
   );
   const currentSale = { ...sale, accounting: a };
   const calculatedEntries = entries.map((c) =>
-    calculatedCommission(currentSale, c),
+    commissionForRecipient(currentSale, c, ws, original.get(c.id)),
   );
-  const defaultEntries = () =>
-    newDefaultCommissions(
-      currentSale,
-      ws.staff.find((s) => s.id === sale.snapshot.salesperson?.id) ??
-        ws.staff.find((s) => s.id === ws.member.staff_id) ??
-        ws.staff[0],
-    );
   const edit = (id: string, p: Partial<Commission>) =>
     setEntries(entries.map((c) => (c.id === id ? { ...c, ...p } : c)));
   return (
@@ -520,165 +521,204 @@ function AccountingEditor({
       ) : null}
       <h3>Commissions</h3>
       <p className="ops-help">
-        Defaults: 25% of front gross after pack, with doc fee excluded, and 5%
-        of F&I gross (including finance reserve). Negative gross earns $0;
-        missing costs stay pending. Choose a manual amount to override. Paid to
-        date is cumulative. Previously paid entries cannot be removed or
-        reduced.
+        Each calculated entry keeps the plan recorded for that recipient and
+        category. Reassigning an unpaid entry uses the new recipient’s plan.
+        Manual entries use the amount entered here.
       </p>
-      <button
-        className="btn"
-        type="button"
-        disabled={["sales", "fi"].every((category) =>
-          entries.some((c) => c.category === category),
-        )}
-        onClick={() =>
-          setEntries([
-            ...entries,
-            ...defaultEntries().filter(
-              (c) => !entries.some((old) => old.category === c.category),
-            ),
-          ])
-        }
-      >
-        Add missing default commissions
-      </button>
-      {calculatedEntries.map((c) => (
-        <div className="ops-commission-entry" key={c.id}>
-          <div className="ops-form-grid">
-            <label>
-              Team member
-              <select
-                value={c.staff_id}
-                onChange={(e) =>
-                  edit(c.id, {
-                    staff_id: e.target.value,
-                    staff_name: ws.staff.find((s) => s.id === e.target.value)!
-                      .name,
-                  })
-                }
-              >
-                {ws.staff.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Category
-              <select
-                value={c.category}
-                onChange={(e) =>
-                  edit(c.id, {
-                    category: e.target.value as Commission["category"],
-                    calculation:
-                      e.target.value === "bonus" ? "manual" : c.calculation,
-                  })
-                }
-              >
-                <option value="sales">Sales</option>
-                <option value="fi">F&I</option>
-                <option value="bonus">Bonus</option>
-              </select>
-            </label>
-            <label>
-              Calculation
-              <select
-                value={c.calculation ?? "manual"}
-                onChange={(e) =>
-                  edit(c.id, {
-                    calculation: e.target.value as "default" | "manual",
-                    amount: c.amount,
-                  })
-                }
-              >
-                {c.category !== "bonus" && (
-                  <option value="default">
-                    {c.category === "sales"
-                      ? "25% front · no doc fee"
-                      : "5% F&I gross"}
-                  </option>
-                )}
-                <option value="manual">Manual amount</option>
-              </select>
-            </label>
-            <label>
-              {c.pending ? "Earned · pending costs" : "Earned"}
-              <input
-                type="number"
-                required={!c.pending}
-                min="0"
-                max="1000000"
-                step="0.01"
-                value={c.pending ? "" : c.amount}
-                readOnly={c.calculation === "default"}
-                placeholder={c.pending ? "Enter missing costs" : ""}
-                onChange={(e) => edit(c.id, { amount: Number(e.target.value) })}
-              />
-            </label>
-            <label>
-              Paid to date
-              <input
-                type="number"
-                required
-                min="0"
-                max={c.amount}
-                step="0.01"
-                value={c.paid_amount}
-                onChange={(e) =>
-                  edit(c.id, { paid_amount: Number(e.target.value) })
-                }
-              />
-            </label>
-            <label>
-              Last paid date
-              <input
-                type="date"
-                required={c.paid_amount > 0}
-                value={c.paid_on ?? ""}
-                onChange={(e) => edit(c.id, { paid_on: e.target.value })}
-              />
-            </label>
-            <label>
-              Notes
-              <input
-                maxLength={1000}
-                value={c.notes}
-                onChange={(e) => edit(c.id, { notes: e.target.value })}
-              />
-            </label>
-          </div>
-          <button
-            type="button"
-            className="text-btn"
-            disabled={
-              (ws.commissions?.find((x) => x.id === c.id)?.paid_amount ?? 0) > 0
-            }
-            onClick={() => setEntries(entries.filter((x) => x.id !== c.id))}
+      <div className="ops-form-grid">
+        <label>
+          Recipient for new commission entries
+          <select
+            value={newRecipient}
+            onChange={(e) => setNewRecipient(e.target.value)}
           >
-            <Trash2 size={13} />
-            Remove unpaid entry
-          </button>
-        </div>
-      ))}
+            <option value="">Select a team member</option>
+            {ws.staff.map((person) => (
+              <option key={person.id} value={person.id}>
+                {person.name}
+                {person.active ? "" : " (inactive)"}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          className="btn"
+          type="button"
+          disabled={
+            !recipient ||
+            ["sales", "fi"].every((category) =>
+              entries.some((c) => c.category === category),
+            )
+          }
+          onClick={() => {
+            if (recipient)
+              setEntries([
+                ...entries,
+                ...newDefaultCommissions(currentSale, recipient).filter(
+                  (c) => !entries.some((old) => old.category === c.category),
+                ),
+              ]);
+          }}
+        >
+          Add missing default commissions
+        </button>
+      </div>
+      {calculatedEntries.map((c) => {
+        const prior = original.get(c.id);
+        const paidBefore = prior?.paid_amount ?? 0;
+        const rule =
+          c.calculation === "default" || c.category === "bonus"
+            ? c
+            : commissionForRecipient(
+                currentSale,
+                { ...c, calculation: "default" },
+                ws,
+                prior,
+              );
+        return (
+          <div className="ops-commission-entry" key={c.id}>
+            <div className="ops-form-grid">
+              <label>
+                Team member
+                <select
+                  value={c.staff_id}
+                  disabled={paidBefore > 0}
+                  onChange={(e) =>
+                    edit(c.id, {
+                      staff_id: e.target.value,
+                      staff_name: ws.staff.find((s) => s.id === e.target.value)!
+                        .name,
+                    })
+                  }
+                >
+                  {ws.staff.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                      {s.active ? "" : " (inactive)"}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Category
+                <select
+                  value={c.category}
+                  disabled={paidBefore > 0}
+                  onChange={(e) =>
+                    edit(c.id, {
+                      category: e.target.value as Commission["category"],
+                      calculation:
+                        e.target.value === "bonus" ? "manual" : c.calculation,
+                    })
+                  }
+                >
+                  <option value="sales">Sales</option>
+                  <option value="fi">F&I</option>
+                  <option value="bonus">Bonus</option>
+                </select>
+              </label>
+              <label>
+                Calculation
+                <select
+                  value={c.calculation ?? "manual"}
+                  onChange={(e) =>
+                    edit(c.id, {
+                      calculation: e.target.value as "default" | "manual",
+                      amount: c.amount,
+                    })
+                  }
+                >
+                  {c.category !== "bonus" && (
+                    <option value="default">{commissionTerms(rule)}</option>
+                  )}
+                  <option value="manual">Manual amount</option>
+                </select>
+              </label>
+              <label>
+                {c.pending ? "Earned · pending costs" : "Earned"}
+                <input
+                  type="number"
+                  required={!c.pending}
+                  min="0"
+                  max="1000000"
+                  step="0.01"
+                  value={c.pending ? "" : c.amount}
+                  readOnly={c.calculation === "default"}
+                  placeholder={c.pending ? "Enter missing costs" : ""}
+                  onChange={(e) =>
+                    edit(c.id, { amount: Number(e.target.value) })
+                  }
+                />
+              </label>
+              <label>
+                Paid to date
+                <input
+                  type="number"
+                  required
+                  min={paidBefore}
+                  max={c.amount}
+                  step="0.01"
+                  value={c.paid_amount}
+                  onChange={(e) =>
+                    edit(c.id, { paid_amount: Number(e.target.value) })
+                  }
+                />
+              </label>
+              <label>
+                Last paid date
+                <input
+                  type="date"
+                  required={c.paid_amount > 0}
+                  value={c.paid_on ?? ""}
+                  onChange={(e) => edit(c.id, { paid_on: e.target.value })}
+                />
+              </label>
+              <label>
+                Notes
+                <input
+                  maxLength={1000}
+                  value={c.notes}
+                  onChange={(e) => edit(c.id, { notes: e.target.value })}
+                />
+              </label>
+            </div>
+            {paidBefore > 0 && (
+              <p className="ops-help">
+                A payment has been recorded for this recipient and category.
+              </p>
+            )}
+            {c.calculation === "default" && c.amount < paidBefore && (
+              <p className="form-error">
+                The recalculated commission is below the amount already paid.
+                Review the costs or record the agreed amount as a manual entry.
+              </p>
+            )}
+            <button
+              type="button"
+              className="text-btn"
+              disabled={paidBefore > 0}
+              onClick={() => setEntries(entries.filter((x) => x.id !== c.id))}
+            >
+              <Trash2 size={13} />
+              Remove unpaid entry
+            </button>
+          </div>
+        );
+      })}
       <button
         className="btn"
         type="button"
+        disabled={!recipient}
         onClick={() => {
-          const staff =
-            ws.staff.find((s) => s.id === sale.snapshot.salesperson?.id) ??
-            ws.staff.find((s) => s.id === ws.member.staff_id) ??
-            ws.staff[0];
-          if (staff)
+          if (recipient)
             setEntries([
               ...entries,
               {
                 id: crypto.randomUUID(),
                 org_id: ws.org.id,
                 sale_id: sale.id,
-                staff_id: staff.id,
-                staff_name: staff.name,
+                staff_id: recipient.id,
+                staff_name: recipient.name,
                 category: "sales",
                 calculation: "default",
                 amount: 0,

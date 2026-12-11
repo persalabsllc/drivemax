@@ -2,9 +2,51 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { demoWorkspace } from "../lib/demo";
 import { workspaceSave, getWorkspaceUpdate } from "../lib/workspace-client";
-import { workspaceIdentity } from "../lib/workspace-refresh";
+import { refreshAfterCommand, refreshGroups, workspaceIdentity } from "../lib/workspace-refresh";
 import { readWorkspaceRecords } from "../lib/workspace-records";
+import { restrictRecords } from "../lib/workspace-permissions";
 import type { SupabaseClient } from "@supabase/supabase-js";
+
+test("team refresh includes plans only for payroll roles and strips private fields from historical attribution", async () => {
+  const ws = demoWorkspace();
+  const recipient = {
+    ...ws.staff[0],
+    commission_plan: { sales: { mode: "flat" as const, value: 350 }, fi: null },
+    commission_plan_revision: 2,
+  };
+  const selected: string[] = [];
+  const query = {
+    select(columns: string) { selected.push(columns); return this; },
+    eq() { return this; },
+    order() { return this; },
+    range() { return { data: [recipient], error: null }; },
+  };
+  const db = { from: () => query } as unknown as SupabaseClient;
+  assert.equal(refreshAfterCommand("save_staff_commission_plan"), "team");
+  for (const role of ["owner", "manager", "finance", "sales"] as const) {
+    const scope = { org_id: ws.org.id, staff_id: recipient.id, role };
+    const records = await readWorkspaceRecords(db, scope, refreshGroups.team);
+    if (role === "owner" || role === "manager") {
+      assert.deepEqual(records.staff?.[0]?.commission_plan, recipient.commission_plan);
+      assert.equal(records.staff?.[0]?.commission_plan_revision, 2);
+    } else {
+      assert.doesNotMatch(selected.at(-1)!, /\*|commission_plan/);
+      assert(!("commission_plan" in records.staff![0]));
+      assert(!("commission_plan_revision" in records.staff![0]));
+      const opportunity = {
+        ...ws.opportunities[0],
+        sale_snapshot: {
+          customer: ws.customers[0], quote: null, insurance: null, salesperson: recipient,
+        },
+      };
+      const clean = restrictRecords({ opportunities: [opportunity] }, role, recipient.id);
+      assert.deepEqual(clean.opportunities[0].sale_snapshot?.salesperson, {
+        id: recipient.id,
+        name: recipient.name,
+      });
+    }
+  }
+});
 
 test("a dropped response reuses the same request ID, and a confirmed new action gets a new ID", async (t) => {
   const ws = demoWorkspace();

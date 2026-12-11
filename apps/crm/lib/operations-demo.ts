@@ -1,11 +1,18 @@
 import { demoAttention } from "./attention";
 import { lenderAccounting } from "./finance";
-import type { Command, Opportunity, Workspace } from "./model";
+import type { Command, Opportunity, Staff, Workspace } from "./model";
+import {
+  commissionPlanConflict,
+  inheritedCommissionPlan,
+  mayManageCommissionPlan,
+  sameCommissionPlan,
+  type CommissionPlan,
+} from "./team";
 import { opportunityCustomer } from "./model";
 import { clearFIPaperwork } from "./fi-paperwork";
 import {
   emptyAccounting,
-  calculatedCommission,
+  commissionForRecipient,
   newDefaultCommissions,
   productsTotal,
   type Sale,
@@ -19,10 +26,15 @@ export function seedOperations(input: Workspace) {
   s.commissions ??= [];
   s.messages ??= [];
   for (const o of s.opportunities.filter((o) => o.status === "sold"))
-    recordSale(s, o, new Date().toISOString());
+    recordSale(s, o, new Date().toISOString(), false);
   return s;
 }
-function recordSale(s: Workspace, o: Opportunity, stamp: string) {
+function recordSale(
+  s: Workspace,
+  o: Opportunity,
+  stamp: string,
+  newClose: boolean,
+) {
   if (s.sales!.some((x) => x.opportunity_id === o.id && x.status === "sold"))
     return;
   const c = s.customers.find((c) => c.id === o.customer_id)!;
@@ -51,8 +63,13 @@ function recordSale(s: Workspace, o: Opportunity, stamp: string) {
   const salesperson = s.staff.find(
     (member) => member.id === sale.snapshot.salesperson?.id,
   );
-  if (salesperson)
-    s.commissions!.push(...newDefaultCommissions(sale, salesperson));
+  if (salesperson) {
+    // Backfilling an old demo sale must not apply a plan configured after the sale.
+    const recipient = newClose
+      ? salesperson
+      : { id: salesperson.id, name: salesperson.name };
+    s.commissions!.push(...newDefaultCommissions(sale, recipient));
+  }
   const t = q?.trade_snapshot ?? o.trade;
   if (t) {
     if (
@@ -126,6 +143,40 @@ export function demoOperations(
       created_at: stamp,
       created_by: s.member.name,
     });
+  // Apply plan revisions independently of the staff profile, including owner self-service.
+  const savePlan = (staff: Staff, plan: CommissionPlan, expected: number) => {
+    if (
+      !mayManageCommissionPlan(
+        { role: s.member.role, user_id: s.member.id },
+        staff,
+      )
+    )
+      throw Error("You cannot change this staff commission plan");
+    const revision = staff.commission_plan_revision ?? 0;
+    if (expected !== revision) throw Error(commissionPlanConflict);
+    const previous = staff.commission_plan ?? inheritedCommissionPlan;
+    const changed = !sameCommissionPlan(previous, plan);
+    staff.commission_plan = structuredClone(plan);
+    staff.commission_plan_revision = revision + Number(changed);
+  };
+  if (p.type === "save_staff_commission_plan") {
+    const staff = s.staff.find((m) => m.id === p.id && m.org_id === s.org.id);
+    if (!staff) throw Error("Team member unavailable");
+    savePlan(staff, p.plan, p.revision);
+    return s;
+  }
+  if (p.type === "save_staff") {
+    const { commission_plan, commission_plan_revision, ...profile } = p.staff;
+    const next = base(s, { ...p, staff: profile }, now);
+    if (commission_plan) {
+      const staff = p.id
+        ? next.staff.find((m) => m.id === p.id)
+        : next.staff[0];
+      if (!staff) throw Error("Team member unavailable");
+      savePlan(staff, commission_plan, commission_plan_revision ?? 0);
+    }
+    return next;
+  }
   if (p.type === "review_attention") {
     if (!demoAttention(s).items.some((i) => i.key === `${p.kind}:${p.id}`))
       return s;
@@ -287,16 +338,28 @@ export function demoOperations(
         next.staff_id !== old.staff_id
       )
         throw Error("Previously paid commissions must be retained");
+      if (next.category !== old.category)
+        throw Error("Paid commission recipient and category must be retained");
     }
+    const previousEntries = new Map(s.commissions!.map((c) => [c.id, c]));
+    if (new Set(p.commissions.map((c) => c.id)).size !== p.commissions.length)
+      throw Error("Duplicate commission entry");
     sale.accounting = p.accounting;
     sale.revision++;
     s.commissions = s
       .commissions!.filter((c) => c.sale_id !== sale.id)
       .concat(
         p.commissions.map((c) => {
-          const staff = s.staff.find((m) => m.id === c.staff_id);
+          const previous = previousEntries.get(c.id);
+          if (previous && previous.sale_id !== sale.id)
+            throw Error("Commission unavailable");
+          const staff = s.staff.find(
+            (m) => m.id === c.staff_id && m.org_id === sale.org_id,
+          );
           if (!staff) throw Error("Select a dealership team member");
-          const calculated = calculatedCommission(sale, c);
+          if (c.calculation === "default" && c.category === "bonus")
+            throw Error("Only sales and F&I use default commissions");
+          const calculated = commissionForRecipient(sale, c, s, previous);
           if (calculated.amount < c.paid_amount)
             throw Error(
               "Default commission is below the paid amount. Review costs or keep the agreed amount as a manual entry.",
@@ -507,7 +570,7 @@ export function demoOperations(
   }
   if (p.type === "mark_sold" || p.type === "close_opportunity")
     for (const o of next.opportunities.filter((o) => o.status === "sold"))
-      recordSale(next, o, stamp);
+      recordSale(next, o, stamp, true);
   for (const t of next.tasks.filter((t) => t.customer_id)) {
     const old = input.tasks.find((x) => x.id === t.id);
     const label = !old

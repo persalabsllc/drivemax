@@ -1,7 +1,8 @@
 "use client";
+import { commissionPlanSnapshot } from "../lib/operations";
 import { roleLabel } from "../lib/permissions";
 import { useId, useState } from "react";
-import { Users, Plus, Copy, KeyRound, Eye, EyeOff } from "lucide-react";
+import { Users, Plus, Copy, KeyRound, Eye, EyeOff, SlidersHorizontal } from "lucide-react";
 import {
   type Workspace,
   type Staff,
@@ -9,7 +10,8 @@ import {
   canManage,
 } from "../lib/model";
 import { Modal } from "./ui";
-import { staffSchema, staffPasswordSchema, mayManageStaff } from "../lib/team";
+import { staffSchema, staffPasswordSchema, mayManageStaff, mayManageCommissionPlan, inheritedCommissionPlan, sameCommissionPlan } from "../lib/team";
+import { StaffCommissionDialog, StaffCommissionFields, readStaffCommissionFields } from "./StaffCommissionPlan";
 export function TeamSettings({
   ws,
   busy,
@@ -23,9 +25,10 @@ export function TeamSettings({
   busy: boolean;
   error: string;
   demo: boolean;
-  run: (p: Command, message?: string) => Promise<{ ok: boolean }>;
+  run: (p: Command, message?: string) => Promise<{ ok: boolean; error?: string }>;
 }) {
   const [editing, setEditing] = useState<Staff | "new" | null>(null),
+    [planTarget, setPlanTarget] = useState<Staff | null>(null),
     [deactivate, setDeactivate] = useState<Staff | null>(null),
     [link, setLink] = useState<{ name: string; url: string } | null>(null),
     [notice, setNotice] = useState(""),
@@ -35,8 +38,8 @@ export function TeamSettings({
     [accountError, setAccountError] = useState("");
   const manager = canManage(ws.member.role),
     owner = ws.member.role === "owner";
-  const canEdit = (m: Staff) =>
-    mayManageStaff({ role: ws.member.role, user_id: ws.member.id }, m);
+  const actor = { role: ws.member.role, user_id: ws.member.id };
+  const canEdit = (m: Staff) => mayManageStaff(actor, m);
   async function account(input: unknown) {
     setAccountBusy(true);
     setAccountError("");
@@ -139,6 +142,12 @@ export function TeamSettings({
                 <td>
                   <strong>{m.name}</strong>
                   <span className="subtext">{m.email || "Owner account"}</span>
+                  {mayManageCommissionPlan(actor, m) && (
+                    <button type="button" className="team-plan-link"
+                      aria-label={`Commission plan for ${m.name}`} onClick={() => setPlanTarget(m)}>
+                      <SlidersHorizontal size={14} aria-hidden="true" /> Commission plan
+                    </button>
+                  )}
                 </td>
                 {manager && <td>{m.phone || "Not recorded"}</td>}
                 <td>{roleLabel(m.role)}</td>
@@ -241,16 +250,23 @@ export function TeamSettings({
         </p>
       )}
       <div className="team-commission-defaults">
-        <strong>Commission defaults</strong>
+        <strong>Dealership commission defaults</strong>
         <span>
-          25% of front gross, excluding doc fee and pack · 5% of F&I gross
+          {commissionPlanSnapshot("sales").value}% of front gross, excluding doc fee and pack · {commissionPlanSnapshot("fi").value}% of F&I gross
         </span>
         <p>
-          New sold deals assign both to the salesperson. Edit recipients or use
-          a manual amount in the deal recap. Missing costs stay pending;
-          recorded commissions keep their amounts.
+          A staff plan can set a percentage or a flat amount for either category.
+          New commission entries use the recipient’s plan. Review recipients and deal-specific amounts in the deal recap.
         </p>
       </div>
+      {planTarget && mayManageCommissionPlan(actor, planTarget) && (
+        <StaffCommissionDialog key={planTarget.id} staff={planTarget} busy={busy} onClose={() => setPlanTarget(null)}
+          onSave={plan => run({
+            type: "save_staff_commission_plan", id: planTarget.id,
+            revision: planTarget.commission_plan_revision ?? 0, plan,
+          }, `Commission plan saved for ${planTarget.name}`)}
+        />
+      )}
       {editing && (
         <Modal
           title={editing === "new" ? "Add user" : "Edit user"}
@@ -285,7 +301,7 @@ export function TeamSettings({
                       ? "Demo user saved. No real login was created."
                       : editing === "new"
                         ? "Team member saved. Use Set password or Create setup link to activate their login."
-                        : "Staff contact details updated.",
+                        : "Team member updated.",
                   );
                 }
               }
@@ -544,7 +560,16 @@ function TeamMemberForm({
         e.preventDefault();
         setValidation("");
         const f = new FormData(e.currentTarget);
-        const parsed = staffSchema.safeParse(Object.fromEntries(f));
+        const plan = readStaffCommissionFields(f);
+        if (!plan.success) {
+          setValidation(plan.error.issues[0].message);
+          return;
+        }
+        const changedPlan = !sameCommissionPlan(plan.data, m?.commission_plan ?? inheritedCommissionPlan);
+        const parsed = staffSchema.safeParse({
+          ...Object.fromEntries(f),
+          ...(changedPlan ? {commission_plan: plan.data, commission_plan_revision: m?.commission_plan_revision ?? 0} : {}),
+        });
         if (!parsed.success) {
           setValidation(parsed.error.issues[0].message);
           return;
@@ -611,7 +636,7 @@ function TeamMemberForm({
         ))}
         <label>
           Role
-          <select name="role" defaultValue={m?.role ?? "sales"}>
+          <select aria-label="Role" name="role" defaultValue={m?.role ?? "sales"}>
             <option value="sales">Salesperson · own tasks</option>
             {owner && (
               <option value="finance">
@@ -622,11 +647,16 @@ function TeamMemberForm({
           </select>
         </label>
       </div>
+      <section className="team-plan-section" aria-label="Commission plan">
+        <h3>Commission plan</h3>
+        <StaffCommissionFields plan={m?.commission_plan} />
+      </section>
       {!m && (
         <>
           <label>
             Login setup
             <select
+              aria-label="Login setup"
               value={loginMode}
               onChange={(e) => setLoginMode(e.target.value)}
             >

@@ -5,7 +5,15 @@ import {
   protectionKind,
   isMechanicalPlan,
 } from "./protection-programs";
-import type { Customer, Opportunity, Quote, Task, Workspace } from "./model";
+import type {
+  Customer,
+  Opportunity,
+  Quote,
+  Staff,
+  Task,
+  Workspace,
+} from "./model";
+import type { CommissionPlan, CommissionPlanRule } from "./team";
 import type { InventoryVehicle, Trade, VehicleDetails } from "./vehicles";
 import {
   calculateQuote,
@@ -132,7 +140,11 @@ export const commissionSchema = z
     message:
       "Paid commission must have a payment date and cannot exceed earned commission.",
   });
+export type CommissionPlanSnapshot = CommissionPlanRule & {
+  source: "default" | "staff";
+};
 export type Commission = z.infer<typeof commissionSchema> & {
+  plan_snapshot?: CommissionPlanSnapshot | null;
   org_id: string;
   sale_id: string;
   staff_name: string;
@@ -418,31 +430,76 @@ export function saleMath(s: Sale, commissions: Commission[] = []) {
     commissionBalance: roundMoney(earned - paid),
   };
 }
-/** Default earnings, rounded per category. Unknown costs are pending, not assumed zero. */
+export function commissionPlanSnapshot(
+  category: keyof CommissionPlan,
+  staff?: Pick<Staff, "commission_plan">,
+): CommissionPlanSnapshot {
+  const rule = staff?.commission_plan?.[category];
+  return rule
+    ? { ...rule, source: "staff" }
+    : {
+        mode: "percent",
+        value: category === "sales" ? 25 : 5,
+        source: "default",
+      };
+}
+
 export function defaultCommission(
-  s: Sale,
+  sale: Sale,
   category: Commission["category"],
+  rule?: CommissionPlanRule | null,
 ): number | null {
   if (category === "bonus") return 0;
-  if (!s.snapshot.quote) return null;
-  const math = saleMath(s);
+  const plan = rule ?? commissionPlanSnapshot(category);
+  if (plan.mode === "flat" || plan.value === 0) return plan.value;
+  if (!sale.snapshot.quote) return null;
+  const math = saleMath(sale);
   const basis = category === "sales" ? math.payableFront : math.back;
-  return basis === null
-    ? null
-    : roundMoney(Math.max(0, basis) * (category === "sales" ? 0.25 : 0.05));
+  if (basis === null) return null;
+  // Use cents and basis points so half-cent earnings match PostgreSQL numeric rounding.
+  const cents = Math.round(Math.max(0, basis) * 100);
+  const basisPoints = Math.round(plan.value * 100);
+  return Math.round((cents * basisPoints) / 10_000) / 100;
 }
+
 export function calculatedCommission<
-  T extends Pick<Commission, "category" | "amount" | "calculation">,
+  T extends Pick<
+    Commission,
+    "category" | "amount" | "calculation" | "plan_snapshot"
+  >,
 >(sale: Sale, entry: T) {
   const amount =
     entry.calculation === "default"
-      ? defaultCommission(sale, entry.category)
+      ? defaultCommission(sale, entry.category, entry.plan_snapshot)
       : entry.amount;
   return { ...entry, amount: amount ?? 0, pending: amount === null };
 }
+
+export function commissionForRecipient<
+  T extends Pick<
+    Commission,
+    "category" | "amount" | "calculation" | "staff_id"
+  >,
+>(sale: Sale, entry: T, ws: Pick<Workspace, "staff">, previous?: Commission) {
+  if (entry.calculation !== "default" || entry.category === "bonus")
+    return { ...entry, plan_snapshot: null, pending: false };
+  const sameRecipient =
+    previous?.calculation === "default" &&
+    previous.staff_id === entry.staff_id &&
+    previous.category === entry.category;
+  // Rows saved before plan snapshots always used the original dealership percentages.
+  const plan = sameRecipient
+    ? (previous.plan_snapshot ?? commissionPlanSnapshot(entry.category))
+    : commissionPlanSnapshot(
+        entry.category,
+        ws.staff.find((staff) => staff.id === entry.staff_id),
+      );
+  return calculatedCommission(sale, { ...entry, plan_snapshot: plan });
+}
+
 export function newDefaultCommissions(
   sale: Sale,
-  staff: { id: string; name: string },
+  staff: Pick<Staff, "id" | "name" | "commission_plan">,
 ): Commission[] {
   return (["sales", "fi"] as const).map((category) =>
     calculatedCommission(sale, {
@@ -451,6 +508,7 @@ export function newDefaultCommissions(
       sale_id: sale.id,
       staff_id: staff.id,
       staff_name: staff.name,
+      plan_snapshot: commissionPlanSnapshot(category, staff),
       category,
       calculation: "default" as const,
       amount: 0,

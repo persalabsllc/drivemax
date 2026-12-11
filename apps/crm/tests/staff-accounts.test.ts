@@ -3,7 +3,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { staffSchema, teamAccountSchema, mayManageStaff } from "../lib/team";
+import {
+  commissionPlanSchema,
+  mayManageCommissionPlan,
+  mayManageStaff,
+  sameCommissionPlan,
+  staffSchema,
+  teamAccountSchema,
+} from "../lib/team";
 import { manageTeamAccount } from "../lib/team-accounts";
 import {
   defaultCommission,
@@ -12,7 +19,7 @@ import {
   type Sale,
   type Commission,
 } from "../lib/operations";
-import { defaultQuote } from "../lib/model";
+import { commandSchema, defaultQuote } from "../lib/model";
 
 const org = "d5a1c100-0000-4000-8000-000000000001";
 const owner = "00000000-0000-4000-8000-000000000099";
@@ -29,6 +36,50 @@ const staff = staffSchema.parse({
   state: "nc",
   zip: "28560",
   role: "sales",
+});
+const customPlan = {
+  sales: { mode: "percent", value: 17.25 },
+  fi: { mode: "flat", value: 125.5 },
+} as const;
+
+test("commission plan payloads preserve legacy edits and validate complete, versioned terms", () => {
+  const save = { type: "save_staff", id: sales, staff };
+  assert(commandSchema.safeParse(save).success);
+  const terms = { ...staff, commission_plan: customPlan };
+  assert(!commandSchema.safeParse({ ...save, staff: terms }).success);
+  assert(commandSchema.safeParse({
+    ...save, staff: { ...terms, commission_plan_revision: 0 },
+  }).success);
+  assert(commandSchema.safeParse({ type: "save_staff", staff: terms }).success);
+  assert(!teamAccountSchema.safeParse({
+    action: "create",
+    staff: { ...terms, commission_plan_revision: 1 },
+    password: "Synthetic-password-123",
+  }).success);
+  assert(commissionPlanSchema.safeParse({
+    sales: null, fi: { mode: "percent", value: 0 },
+  }).success);
+  const invalidRules = [
+    { mode: "percent", value: 100.01 },
+    { mode: "percent", value: 1.234 },
+    { mode: "flat", value: -1 },
+    { mode: "flat", value: 1_000_000.01 },
+    { mode: "flat", value: "10" },
+  ];
+  for (const rule of invalidRules) {
+    assert(!commissionPlanSchema.safeParse({ sales: rule, fi: null }).success);
+  }
+  assert(!commissionPlanSchema.safeParse({ sales: null }).success);
+  assert(!commissionPlanSchema.safeParse({ sales: null, fi: null, bonus: null }).success);
+  assert(sameCommissionPlan(customPlan, { fi: customPlan.fi, sales: { value: 17.25, mode: "percent" } }));
+  assert(!sameCommissionPlan({ sales: null, fi: null }, { sales: { mode: "flat", value: 0 }, fi: null }));
+  const ownerAccount = { role: "owner", user_id: owner };
+  const managerAccount = { role: "manager", user_id: manager };
+  assert(mayManageCommissionPlan(ownerAccount, ownerAccount));
+  assert(!mayManageStaff(ownerAccount, ownerAccount));
+  assert(mayManageCommissionPlan(managerAccount, { role: "sales", user_id: null }));
+  assert(!mayManageCommissionPlan(managerAccount, managerAccount));
+  assert(!mayManageCommissionPlan(managerAccount, ownerAccount));
 });
 
 test("staff details require contact information and normalize phone/email without accepting privileged fields", () => {
@@ -140,7 +191,7 @@ test("account provisioning uses admin auth, keeps passwords out of database RPCs
   const actor = { org_id: org, user_id: owner, role: "owner" };
   const request = teamAccountSchema.parse({
     action: "create",
-    staff,
+    staff: { ...staff, commission_plan: customPlan },
     password: "Synthetic-password-123",
   });
   await manageTeamAccount(fake, actor, request);
@@ -155,6 +206,9 @@ test("account provisioning uses admin auth, keeps passwords out of database RPCs
   );
   const rpc = calls.find((c) => c.method === "dmcrm_create_staff_account")!;
   assert.equal(rpc.args.p_org, org);
+  assert.deepEqual(rpc.args.p_staff.commission_plan, customPlan);
+  const authCreation = calls.find((c) => c.method === "createUser")!;
+  assert(!JSON.stringify(authCreation.args).includes("commission_plan"));
   assert.equal(JSON.stringify(rpc).includes("Synthetic-password"), false);
   assert.equal(
     calls.some((c) => c.method === "deleteUser"),

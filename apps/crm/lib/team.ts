@@ -30,6 +30,36 @@ export const profileNameSchema = z
     (v) => `${v.first_name} ${v.last_name}`.length <= 120,
     "Full name must be 120 characters or fewer.",
   );
+
+const planValue = z.number().nonnegative().multipleOf(0.01);
+export const commissionPlanRuleSchema = z.discriminatedUnion("mode", [
+  z.strictObject({ mode: z.literal("percent"), value: planValue.max(100) }),
+  z.strictObject({ mode: z.literal("flat"), value: planValue.max(1_000_000) }),
+]);
+export const commissionPlanSchema = z.strictObject({
+  sales: commissionPlanRuleSchema.nullable(),
+  fi: commissionPlanRuleSchema.nullable(),
+});
+export const commissionPlanRevisionSchema = z.number().int().nonnegative().max(2_147_483_647);
+export type CommissionPlanRule = z.infer<typeof commissionPlanRuleSchema>;
+export type CommissionPlan = z.infer<typeof commissionPlanSchema>;
+export const inheritedCommissionPlan: CommissionPlan = { sales: null, fi: null };
+export function sameCommissionPlan(a: CommissionPlan, b: CommissionPlan) {
+  return (["sales", "fi"] as const).every((category) => {
+    const first = a[category];
+    const second = b[category];
+    return first?.mode === second?.mode && first?.value === second?.value;
+  });
+}
+export const commissionPlanConflict =
+  "Commission plan changed in another session. Reload before saving.";
+export const commissionPlanErrors = [
+  "Invalid staff commission plan",
+  "You cannot change this staff commission plan",
+  "Paid commission recipient and category must be retained",
+  commissionPlanConflict,
+];
+
 export const staffSchema = z
   .object({
     ...staffNameFields,
@@ -56,6 +86,8 @@ export const staffSchema = z
       .trim()
       .regex(/^\d{5}(-\d{4})?$/, "Enter a five-digit ZIP code or ZIP+4."),
     role: z.enum(["sales", "finance", "manager"]),
+    commission_plan: commissionPlanSchema.optional(),
+    commission_plan_revision: commissionPlanRevisionSchema.optional(),
   })
   .transform((v) => ({ ...v, name: `${v.first_name} ${v.last_name}` }))
   .refine(
@@ -71,7 +103,10 @@ export const staffPasswordSchema = z
 export const teamAccountSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("create"),
-    staff: staffSchema,
+    staff: staffSchema.refine(
+      (staff) => !staff.commission_plan || (staff.commission_plan_revision ?? 0) === 0,
+      commissionPlanConflict,
+    ),
     password: staffPasswordSchema,
   }),
   z.object({
@@ -91,4 +126,11 @@ export function mayManageStaff(
     target.user_id !== actor.user_id &&
     (actor.role === "owner" || target.role === "sales")
   );
+}
+
+export function mayManageCommissionPlan(
+  actor: { role: string; user_id: string },
+  target: { role: string; user_id: string | null },
+) {
+  return actor.role === "owner" || mayManageStaff(actor, target);
 }

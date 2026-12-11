@@ -50,3 +50,79 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.team-settings .team-plan-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 3px 0;
+  font-size: 12px;
+  font-weight: 650;
+  color: #8e2434;
+}
+.team-plan-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.team-plan-section {
+  margin: 20px 0;
+}
+.team-plan-section > h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+.team-plan-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 15px 0;
+}
+.team-plan-basis {
+  margin: 0;
+  min-width: 0;
+  padding: 10px 14px 16px;
+  border: 1px solid #d7dee5;
+  border-radius: 9px;
+}
+.team-plan-basis legend {
+  padding: 0 4px;
+  font-size: 14px;
+  font-weight: 650;
+}
+.team-plan-basis p {
+  margin: 0 0 14px;
+  color: #526276;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.team-plan-basis label {
+  display: block;
+}
+.team-plan-basis :is(select, input) {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 42px;
+}
+.team-plan-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+  margin-top: 18px;
+  padding-top: 16px;
+}
+@media (max-width: 550px) {
+  .team-settings .team-plan-link {
+    min-height: 44px;
+  }
+  .team-plan-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .team-plan-actions .btn {
+    min-height: 44px;
+  }
+}

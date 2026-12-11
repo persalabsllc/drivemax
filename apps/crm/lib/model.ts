@@ -100,7 +100,14 @@ import {
 import { demoEmailCommand } from "./email-demo";
 import { z } from "zod";
 import { demoCustomerMatches, duplicateError } from "./customer-matches";
-import { staffSchema, profileNameSchema, type StaffDetails } from "./team";
+import {
+  commissionPlanConflict,
+  commissionPlanRevisionSchema,
+  commissionPlanSchema,
+  staffSchema,
+  profileNameSchema,
+  type StaffDetails,
+} from "./team";
 import {
   buyerSchema,
   coBuyerSchema,
@@ -591,10 +598,22 @@ export const commandSchema = z.discriminatedUnion("type", [
   ...appointmentCommands,
   attentionCommand,
   ...operationCommands,
+  z
+    .object({
+      type: z.literal("save_staff"),
+      id: z.uuid().optional(),
+      staff: staffSchema,
+    })
+    .refine(({ id, staff }) => {
+      if (!staff.commission_plan) return true;
+      const revision = staff.commission_plan_revision;
+      return id ? revision !== undefined : (revision ?? 0) === 0;
+    }, commissionPlanConflict),
   z.object({
-    type: z.literal("save_staff"),
-    id: z.uuid().optional(),
-    staff: staffSchema,
+    type: z.literal("save_staff_commission_plan"),
+    id: z.uuid(),
+    revision: commissionPlanRevisionSchema,
+    plan: commissionPlanSchema,
   }),
   z.object({
     type: z.literal("set_staff_active"),
@@ -1260,8 +1279,9 @@ function baseDemoCommand(
     o.sold_on = outcome === "sold" ? today : null;
     o.lost_reason = p.type === "close_opportunity" ? p.reason || "" : "";
     o.updated_at = stamp;
+    const salesperson = s.staff.find((m) => m.id === o.assigned_to);
     o.sale_snapshot = {
-      salesperson: s.staff.find((m) => m.id === o.assigned_to) ?? null,
+      salesperson: salesperson ? { id: salesperson.id, name: salesperson.name } : null,
       customer: structuredClone(opportunityCustomer(c, o)),
       insurance: structuredClone(c.insurance ?? null),
       quote: structuredClone(closingQuote),

@@ -85,6 +85,16 @@ export function restrictRecords<T extends Partial<Workspace>>(
       created_at,
     }),
   );
+  // Older snapshots can contain a directory row. Deal attribution uses only its ID and name.
+  result.opportunities = result.opportunities?.map((opportunity) => {
+    const snapshot = opportunity.sale_snapshot;
+    const person = snapshot?.salesperson;
+    if (!snapshot || !person) return opportunity;
+    return {
+      ...opportunity,
+      sale_snapshot: { ...snapshot, salesperson: { id: person.id, name: person.name } },
+    };
+  });
   const ownedCustomers = new Set(result.customers?.filter(c => c.assigned_to === staffId).map(c => c.id));
   result.match_results = result.match_results?.filter(r => ownedCustomers.has(r.customer_id));
   result.tasks = result.tasks?.filter((t) => t.assigned_to === staffId);

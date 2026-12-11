@@ -128,10 +128,16 @@ export async function verifyLenderFinance(client) {
       ]);
 
     const cid = randomUUID(),
-      oid = randomUUID();
+      oid = randomUUID(),
+      salesperson = randomUUID();
+    // Verify the dealership defaults independently of the acting owner's pay plan.
+    await client.query(
+      "insert into dmcrm_staff(id,org_id,name,role) values($1,$2,'Fictional Salesperson','sales')",
+      [salesperson, org],
+    );
     await client.query(
       "insert into dmcrm_customers(id,org_id,name,assigned_to) values($1,$2,'Fictional Lender Verification',$3)",
-      [cid, org, owner.id],
+      [cid, org, salesperson],
     );
     const vehicle = {
       vin: "1GNSKDKD7MR100250",
@@ -148,7 +154,7 @@ export async function verifyLenderFinance(client) {
     };
     await client.query(
       "insert into dmcrm_opportunities(id,org_id,customer_id,assigned_to,vehicle_interest,vehicle_details) values($1,$2,$3,$4,'2021 Chevrolet Tahoe',$5::jsonb)",
-      [oid, org, cid, owner.id, JSON.stringify(vehicle)],
+      [oid, org, cid, salesperson, JSON.stringify(vehicle)],
     );
     const command = {
       type: "save_quote",
@@ -190,6 +196,35 @@ export async function verifyLenderFinance(client) {
       Number(commissions.find((c) => c.category === "fi")?.amount) === 47.23,
       "back commission includes reserve",
     );
+    await cmd({
+      type: "save_staff_commission_plan",
+      id: salesperson,
+      revision: 0,
+      plan: { sales: { mode: "flat", value: 200 }, fi: { mode: "percent", value: 10 } },
+    });
+    const secondOpportunity = randomUUID();
+    const secondCustomer = randomUUID();
+    await client.query(
+      "insert into dmcrm_customers(id,org_id,name,assigned_to) values($1,$2,'Fictional Pay Plan Verification',$3)",
+      [secondCustomer, org, salesperson],
+    );
+    await client.query(
+      "insert into dmcrm_opportunities(id,org_id,customer_id,assigned_to,vehicle_interest,vehicle_details) values($1,$2,$3,$4,'2021 Chevrolet Tahoe',$5::jsonb)",
+      [secondOpportunity, org, secondCustomer, salesperson, JSON.stringify(vehicle)],
+    );
+    await cmd({ ...command, customer_id: secondCustomer, opportunity_id: secondOpportunity });
+    await cmd({ type: "close_opportunity", id: secondOpportunity, outcome: "sold" });
+    const later = await client.query(
+      "select c.category,c.amount,c.plan_snapshot from dmcrm_commissions c join dmcrm_sales s on s.id=c.sale_id and s.org_id=c.org_id where s.org_id=$1 and s.opportunity_id=$2",
+      [org, secondOpportunity],
+    );
+    check(
+      later.rows.length === 2 &&
+        Number(later.rows.find(c => c.category === "sales")?.amount) === 200 &&
+        Number(later.rows.find(c => c.category === "fi")?.amount) === 94.46 &&
+        later.rows.every(c => c.plan_snapshot?.source === "staff"),
+      "new sale applies the salesperson's flat front and percentage F&I plan",
+    );
     const a = {
       vehicle_cost: null,
       recon: null,
@@ -225,6 +260,14 @@ export async function verifyLenderFinance(client) {
         actual.accounting.lender_fees === 250 &&
         actual.revision === 1,
       "actual accounting replaces estimate without double counting",
+    );
+    const prior = await one(
+      "select amount, plan_snapshot from dmcrm_commissions where sale_id=$1 and category='fi'",
+      [sale.id],
+    );
+    check(
+      Number(prior.amount) === 35 && prior.plan_snapshot?.value === 5,
+      "earlier sale keeps its original percentage when reserve changes",
     );
     const history = await one(
       "select accounting from dmcrm_accounting_history where sale_id=$1 order by revision desc limit 1",

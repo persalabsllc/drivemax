@@ -1,0 +1,107 @@
+.my-sign-in {
+  min-width: 0;
+}
+.my-sign-in-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.8rem 1rem;
+}
+.my-sign-in h2,
+.my-sign-in h3,
+.my-sign-in p {
+  margin: 0;
+}
+.my-sign-in-identity {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0.6rem 0 0;
+}
+.my-sign-in-identity div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.6rem;
+}
+.my-sign-in-identity dt {
+  color: var(--muted, #526373);
+  font-size: 0.82rem;
+}
+.my-sign-in-identity dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-weight: 650;
+}
+.my-sign-in-panels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 0.9rem;
+  margin-top: 1rem;
+}
+.my-sign-in-panels form {
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid var(--line, #d6dfe8);
+  border-radius: 0.65rem;
+}
+.my-sign-in-panels fieldset {
+  display: grid;
+  gap: 0.8rem;
+  min-width: 0;
+  margin: 0.85rem 0 0;
+  padding: 0;
+  border: 0;
+}
+.my-sign-in-panels label {
+  display: grid;
+  min-width: 0;
+  gap: 0.3rem;
+  font-weight: 600;
+}
+.my-sign-in-panels input {
+  min-width: 0;
+  width: 100%;
+  min-height: 2.75rem;
+  box-sizing: border-box;
+}
+.my-sign-in-panels small {
+  color: var(--muted, #526373);
+  font-weight: 400;
+}
+.my-sign-in-panels button {
+  justify-self: start;
+  min-height: 2.75rem;
+}
+.my-sign-in :is(button, input):focus-visible {
+  outline: 2px solid #266694;
+  outline-offset: 2px;
+}
+.my-sign-in-error,
+.my-sign-in-success,
+.my-sign-in-demo {
+  overflow-wrap: anywhere;
+  font-size: 0.88rem;
+}
+.my-sign-in .my-sign-in-demo,
+.my-sign-in .my-sign-in-error:not(:empty),
+.my-sign-in .my-sign-in-success:not(:empty) {
+  margin-top: 0.7rem;
+}
+.my-sign-in-error {
+  color: #99242b;
+}
+.my-sign-in-success {
+  color: #20603e;
+}
+.my-sign-in-demo code {
+  font-weight: 650;
+}
+@media (max-width: 540px) {
+  .my-sign-in-panels {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .my-sign-in-panels input {
+    font-size: 1rem;
+  }
+}

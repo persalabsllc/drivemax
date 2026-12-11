@@ -7,7 +7,7 @@ import {
   ruleSchema,
   type WorkflowRule,
 } from "../lib/workflows";
-import { StaffedHours } from "./StaffedHours";
+import { StaffedHours, type HoursSaved } from "./StaffedHours";
 import { Modal, Empty, SectionTitle } from "./ui";
 type Run = (
   p: Command,
@@ -18,11 +18,13 @@ export function WorkflowSettings({
   run,
   busy,
   demo,
+  onHoursSaved,
 }: {
   ws: Workspace;
   run: Run;
   busy: boolean;
   demo: boolean;
+  onHoursSaved?: HoursSaved;
 }) {
   const [editing, setEditing] = useState<WorkflowRule | "new" | null>(null);
   const rules = ws.workflow_rules ?? [];
@@ -59,7 +61,7 @@ export function WorkflowSettings({
         Email is active for future events. Lead follow-up stops when a customer
         replies, an appointment is arranged, or the deal closes. Steps marked business hours follow the staffed schedule below. Appointment confirmations can run outside these hours.
       </p>
-      <StaffedHours ws={ws} demo={demo}/>
+      <StaffedHours ws={ws} demo={demo} onSaved={onHoursSaved} />
       <p className="subtext">
         {demo
           ? "Demo only. No messages are sent."

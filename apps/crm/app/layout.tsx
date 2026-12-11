@@ -20,6 +20,7 @@ import "./license-scanner.css";
 import "./business.css";
 import "./management.css";
 import "./signin.css";
+import "./my-sign-in-settings.css";
 import "./desking-profit.css";
 import "./desk-agreement.css";
 import "./lender-finance.css";
@@ -31,6 +32,7 @@ import "./customer-gallery.css";
 import "./company-checks.css";
 import "./payments.css";
 import "./workspace-navigation.css";
+import "./workspace-settings.css";
 import "./desk-shell.css";
 import "./desk-pencil.css";
 export const metadata: Metadata = {

@@ -6,9 +6,28 @@ export const metadata: Metadata = { title: "Staff sign-in | Drive Max CRM" };
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ recover?: string; reason?: string }>;
+  searchParams: Promise<{
+    recover?: string;
+    reason?: string;
+    destination?: string;
+  }>;
 }) {
-  const { recover, reason } = await searchParams;
-  if (recover !== "1" && (await session())) redirect("/");
-  return <Login timedOut={reason === "inactive"} />;
+  const { recover, reason, destination } = await searchParams;
+  const emailReturn =
+    reason === "email-change" ||
+    reason === "email-change-pending" ||
+    reason === "email-change-link"
+      ? reason
+      : undefined;
+  const signedIn = recover !== "1" && Boolean(await session());
+  const openAccount = Boolean(emailReturn) || destination === "account";
+  if (signedIn && !emailReturn) redirect(openAccount ? "/?view=settings" : "/");
+  return (
+    <Login
+      timedOut={reason === "inactive"}
+      emailReturn={emailReturn}
+      signedIn={signedIn}
+      openAccount={openAccount}
+    />
+  );
 }

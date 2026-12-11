@@ -1,4 +1,5 @@
 "use client";
+import { useSettingsEdits } from "./useSettingsEdits";
 import {
   useCallback,
   useEffect,
@@ -516,19 +517,24 @@ export function WebsiteChatInbox({
 export function WebsiteChatSettingsPanel({
   ws,
   demo,
+  demoSettings,
+  onDemoSave,
 }: {
   ws: Workspace;
   demo: boolean;
+  demoSettings?: WebsiteChatSettings;
+  onDemoSave?: (settings: WebsiteChatSettings) => void;
 }) {
   const [data, setData] = useState<WebsiteChatData | null>(() =>
-      demo ? demoData(ws) : null,
+      demo ? {...demoData(ws), settings: demoSettings ?? demoData(ws).settings} : null,
     ),
     [draft, setDraft] = useState<WebsiteChatSettings | null>(() =>
-      demo ? demoData(ws).settings : null,
+      demo ? demoSettings ?? demoData(ws).settings : null,
     ),
     [busy, setBusy] = useState(false),
     [message, setMessage] = useState(""),
     [error, setError] = useState("");
+  useSettingsEdits(!!draft && JSON.stringify(draft) !== JSON.stringify(data?.settings));
   useEffect(() => {
     if (demo) return;
     let cancel = false;
@@ -562,6 +568,9 @@ export function WebsiteChatSettingsPanel({
         const next = await chatRequest({ action: "settings", settings: draft });
         setData(next);
         setDraft(next.settings);
+      } else {
+        setData(current => current && ({...current, settings: draft}));
+        onDemoSave?.(draft);
       }
       setMessage(
         demo ? "Saved in this demo only." : "Website chat settings saved.",

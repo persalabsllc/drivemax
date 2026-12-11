@@ -1,3 +1,4 @@
+import { verifyAccountEmail } from "./verify-account-email.mjs";
 import { verifyWebsiteActivity } from "./verify-website-activity.mjs";
 import { verifyCompanyChecks } from "./verify-company-checks.mjs";
 import { configureCompanyCheckBank } from "./configure-company-check-bank.mjs";
@@ -89,6 +90,7 @@ if (process.env.VERCEL_ENV === "production") {
           : "Applied CRM migration: " + name,
       );
     }
+    await verifyAccountEmail(client);
     await configureCompanyCheckBank(client, process.env.DMCRM_CHECK_BANK);
     await configureCompanyCheckBank(client, process.env.DMCRM_CHECK_BANK_PURCHASING, "d5a1c100-0000-4000-8000-000000007677");
     // Legacy fixtures use explicit manual costs. Temporarily isolate them from

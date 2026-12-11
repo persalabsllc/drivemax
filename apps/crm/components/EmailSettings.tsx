@@ -12,6 +12,7 @@ import {
   type EmailTemplate,
 } from "../lib/email";
 import { Modal } from "./ui";
+import { useSettingsEdits } from "./useSettingsEdits";
 type Run = (command: Command, message?: string) => Promise<{ ok: boolean }>;
 
 export function EmailSettingsPanel({
@@ -39,12 +40,9 @@ export function EmailSettingsPanel({
       <div className="section-heading">
         <div>
           <h2>
-            <Mail size={19} /> Email & follow-up
+            <Mail size={19} /> Email delivery
           </h2>
-          <p>
-            Personal messages, reusable templates, and a timely welcome for
-            every new inquiry.
-          </p>
+
         </div>
         <span
           className={`badge ${ws.email_connection?.connected ? "badge-live" : "badge-left"}`}
@@ -59,27 +57,18 @@ export function EmailSettingsPanel({
       <p className="email-connection-copy">
         From {ws.email_connection?.sender || "sales@drivemaxusedcars.com"}.
         Replies to CRM emails return to the customer profile and Needs
-        attention. Customer texting settings are under Lead sources &amp; texting.
+        attention.
       </p>
       {ws.email_connection?.reason && (
         <p className="ops-help">{ws.email_connection.reason}</p>
       )}
-      <div className="email-settings-grid">
-        <SignatureEditor
-          key={`${ws.member.id}:${ws.email_signature?.revision ?? -1}`}
-          ws={ws}
-          busy={busy}
-          run={run}
-        />
-        <WorkflowEditor
-          key={ws.email_settings?.revision ?? 0}
-          ws={ws}
-          busy={busy}
-          run={run}
-          manager={manager}
-          demo={demo}
-        />
-      </div>
+      {!manager && (
+        <p className="ops-help">
+          {ws.sms_connection?.configured
+            ? "Customer texting is configured. Send from the customer’s Texts tab."
+            : "Customer texts can be saved as drafts while the number is being connected."}
+        </p>
+      )}
       <div className="section-heading email-template-heading">
         <div>
           <h3>
@@ -228,7 +217,7 @@ export function EmailSettingsPanel({
     </section>
   );
 }
-function SignatureEditor({
+export function SignatureEditor({
   ws,
   busy,
   run,
@@ -238,6 +227,7 @@ function SignatureEditor({
   run: Run;
 }) {
   const [body, setBody] = useState(personalSignature(ws));
+  useSettingsEdits(body !== personalSignature(ws));
   return (
     <form
       className="email-settings-card"
@@ -253,9 +243,9 @@ function SignatureEditor({
         );
       }}
     >
-      <h3>
+      <h2>
         <PenLine size={17} /> Your email signature
-      </h3>
+      </h2>
       <p>
         {ws.member.name} · applies to new emails you compose. Other users manage
         their own signatures.
@@ -281,7 +271,7 @@ function SignatureEditor({
     </form>
   );
 }
-function WorkflowEditor({
+export function FirstResponseSettings({
   ws,
   busy,
   run,
@@ -298,6 +288,9 @@ function WorkflowEditor({
   const [enabled, setEnabled] = useState(cfg?.auto_reply_enabled ?? false),
     [template, setTemplate] = useState(cfg?.auto_reply_template_id ?? ""),
     [signature, setSignature] = useState(cfg?.auto_reply_signature ?? "");
+  useSettingsEdits(enabled !== (cfg?.auto_reply_enabled ?? false) ||
+    template !== (cfg?.auto_reply_template_id ?? "") || signature !== (cfg?.auto_reply_signature ?? ""));
+
   return (
     <form
       className="email-settings-card"
@@ -315,9 +308,9 @@ function WorkflowEditor({
         );
       }}
     >
-      <h3>
+      <h2>
         <Zap size={17} /> Website lead first response
-      </h3>
+      </h2>
       <p>
         After a new website inquiry reaches the CRM, send one thank-you email.
         Applies to contact, test-drive, vehicle and sell-your-car inquiries with

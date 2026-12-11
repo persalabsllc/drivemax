@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { type Workspace, type Command, myStaffId } from "../lib/model";
 import { profileNameSchema } from "../lib/team";
+import { useSettingsEdits } from "./useSettingsEdits";
 import { SectionTitle } from "./ui";
 export function UserProfileSettings(props: {
   ws: Workspace;
@@ -24,6 +25,7 @@ function ProfileNameForm({
   const [first, setFirst] = useState(me?.first_name || parts[0] || ""),
     [last, setLast] = useState(me?.last_name || parts.slice(1).join(" ")),
     [error, setError] = useState("");
+  useSettingsEdits(first !== (me?.first_name || parts[0] || "") || last !== (me?.last_name || parts.slice(1).join(" ")));
   return (
     <section className="panel profile-settings">
       <SectionTitle

@@ -27,13 +27,15 @@ import { getWorkspaceUpdate, workspaceSave } from "../lib/workspace-client";
 import { canDesk, canAccessView, roleLabel } from "../lib/permissions";
 import { CustomerGallery } from "./CustomerGallery";
 import { WebsiteActivity } from "./WebsiteActivity";
-import { WebsiteChatInbox, WebsiteChatSettingsPanel } from "./WebsiteChatInbox";
+import { WebsiteChatInbox } from "./WebsiteChatInbox";
 import { restrictWorkspace } from "../lib/workspace-permissions";
 import { ManagementReports } from "./ManagementReports";
 import { ServiceWorkspace } from "./ServiceWorkspace";
 import { ProtectionWorkspace } from "./ProtectionWorkspace";
 import { MoneyOwed } from "./MoneyOwed";
 import { useState, useEffect, useRef } from "react";
+import { WorkspaceSettings } from "./WorkspaceSettings";
+import { readSettingsSection, type SettingsSection } from "../lib/settings-sections";
 import { WorkspaceSearch } from "./WorkspaceSearch";
 import { readProfileTab, readView, soldThisMonth, viewKeys, type WorkspaceView as View, type ProfileTab, type SearchHit } from "../lib/workspace-navigation";
 import { WorkToday } from "./WorkToday";
@@ -42,14 +44,9 @@ import { seedTitleClerk } from "../lib/title-clerk-demo";
 import { DocumentVault } from "./DocumentVault";
 import { Appraisals } from "./Appraisals";
 import { OverviewFunnel } from "./OverviewFunnel";
-import { UserProfileSettings } from "./UserProfileSettings";
-import { ProductPricingSettings } from "./ProductPricingSettings";
-import { WorkflowSettings } from "./WorkflowSettings";
 import { BuyerMatches } from "./BuyerMatches";
 import { InventoryPreparation } from "./InventoryPreparation";
 import { SalesReports } from "./SalesReports";
-import { IntegrationSettings } from "./IntegrationSettings";
-import { PushSettings } from "./PushSettings";
 import {
   Camera,
   FolderLock,
@@ -73,13 +70,10 @@ import {
   StickyNote,
   LogOut,
   CheckCircle2,
-  Download,
   Printer,
   Menu,
   X,
   ShieldCheck,
-  Database,
-  Link2,
   CalendarCheck,
   Gift,
   Target,
@@ -96,8 +90,6 @@ import { InventoryView, InventoryForm } from "./Inventory";
 import { Desking } from "./Desking";
 import { QuickQuote } from "./QuickQuote";
 import { PriceQuotePrint } from "./PriceQuotePrint";
-import { TeamSettings } from "./TeamSettings";
-import { EmailSettingsPanel } from "./EmailSettings";
 import { ConversationsInbox } from "./ConversationsInbox";
 import {
   AppointmentDialog,
@@ -132,8 +124,8 @@ const navGroups = [
   { name: "Business office", items: [["Money owed", Calculator], ["Payments", CreditCard], ["Accounting", TrendingUp], ["Title Clerk", ShieldCheck], ["Document Vault", FolderLock], ["F&I Products", ShieldCheck], ["Service", Car]] },
   { name: "Reports", items: [["Sales reports", Target], ["Management reports", LayoutDashboard], ["Website activity", TrendingUp], ["Customer gallery", Camera]] },
 ] as const;
-const recordParam: Partial<Record<View,string>> = {"Money owed":"opportunity",Payments:"payment",Inventory:"stock","Title Clerk":"case",Service:"order","Website chat":"thread"};
-const routeFields = ["view", "customer", "opportunity", "tab", "desk", "case", "stock", "order", "thread", "payment", "focus", "owner", "stage", "list"];
+const recordParam: Partial<Record<View,string>> = {Workspace:"section","Money owed":"opportunity",Payments:"payment",Inventory:"stock","Title Clerk":"case",Service:"order","Website chat":"thread"};
+const routeFields = ["view", "section", "customer", "opportunity", "tab", "desk", "case", "stock", "order", "thread", "payment", "focus", "owner", "stage", "list"];
 const time = (d: string) =>
   new Date(d).toLocaleTimeString("en-US", {
     hour: "numeric",
@@ -222,11 +214,31 @@ export default function CRM({
     document.addEventListener("keydown",keys);return ()=>{document.removeEventListener("keydown",keys);menuButton.current?.focus();};
   },[mobileNav,smallScreen]);
   const workspaceRef = useRef(ws);
+  const settingsGuard = useRef<(() => boolean) | null>(null);
+  const lastRoute = useRef<{url: string; position: number; state: History["state"]} | null>(null);
   useEffect(() => { workspaceRef.current = ws; }, [ws]);
   useEffect(() => {
     function restore() {
       const data = workspaceRef.current, params = new URLSearchParams(window.location.search);
       const v = readView(params.get("view"), data.member.role), key = recordParam[v], id = key ? params.get(key) ?? undefined : undefined;
+      const previous = lastRoute.current;
+      const position = window.history.state?.crmPosition ?? 0;
+      if (previous && settingsGuard.current) {
+        const before = new URL(previous.url);
+        const leavingSettings = v !== "Workspace" || readSettingsSection(before.searchParams.get("section"), data.member.role) !== readSettingsSection(id, data.member.role);
+        if (leavingSettings && !settingsGuard.current()) {
+          if (position !== previous.position) window.history.go(previous.position - position);
+          else window.history.replaceState(previous.state, "", previous.url);
+          return;
+        }
+      }
+      if (v === "Workspace" && id && readSettingsSection(id, data.member.role) !== id) {
+        params.delete("section");
+        const url = new URL(window.location.href);
+        url.search = params.toString();
+        window.history.replaceState(window.history.state, "", url);
+      }
+      lastRoute.current = {url: window.location.href, position, state: window.history.state};
       setView(v); setRecordId(id); setRouteVersion(n=>n+1); setServiceId(v === "Service" ? id : undefined); setChatId(v === "Website chat" ? id : undefined);
       setDrill(v === "Overview" ? params.get("list") ?? "" : "");
       setStage(params.get("stage") ?? "all");
@@ -331,11 +343,14 @@ export default function CRM({
   ) {
     const url = new URL(window.location.href); url.search = params.toString();
     if (url.href === window.location.href) return;
-    const state = {crmProfileEntry:profileEntry, ...deskState};
+    const position = (window.history.state?.crmPosition ?? 0) + (replace ? 0 : 1);
+    const state = {crmProfileEntry:profileEntry, crmPosition:position, ...deskState};
     if (replace) window.history.replaceState(state, "", url); else window.history.pushState(state, "", url);
+    lastRoute.current = {url: url.href, position, state};
   }
   function navigate(v:View,id?:string) {
     if (!canAccessView(ws.member.role,v)) return;
+    if (view === "Workspace" && (v === "Workspace" || settingsGuard.current?.() === false)) return;
     const params = new URLSearchParams(window.location.search);
     for(const key of routeFields) params.delete(key);
     params.set("view",viewKeys[v]); const key=recordParam[v]; if(key && id) params.set(key,id);
@@ -344,6 +359,15 @@ export default function CRM({
     setServiceId(v==="Service"?id:undefined); setChatId(v==="Website chat"?id:undefined);
     setQuickQuoteOpen(false); setPrintData(null); setSelected(null); setStage("all"); setDrill(""); setMobileNav(false);
     window.scrollTo({top:0});
+  }
+  function changeSettings(section: SettingsSection) {
+    if (settingsGuard.current?.() === false) return;
+    const params = new URLSearchParams(window.location.search);
+    params.set("view", "settings");
+    params.set("section", section);
+    writeRoute(params);
+    setRecordId(section);
+    setError("");
   }
   function recordSelection(view:View,id:string|null) {
     const key=recordParam[view]; if(!key) return;
@@ -876,8 +900,8 @@ export default function CRM({
                       Conversations:
                         "One place for the conversation, from first hello to follow-up.",
                       Workspace: canManage(ws.member.role)
-                        ? "Manage team access, dealership details and data exports."
-                        : "Your profile, email signature and personal preferences.",
+                        ? "Manage your account, team and dealership preferences."
+                        : "Manage your account and communication preferences.",
                     }[view]
                   }
                 </p>
@@ -1433,114 +1457,12 @@ export default function CRM({
               />
             )}
             {view === "Workspace" && (
-              <>
-                <UserProfileSettings ws={ws} run={run} busy={busy} />
-                {canManage(ws.member.role) && (
-                  <WebsiteChatSettingsPanel ws={ws} demo={demo} />
-                )}
-                {canManage(ws.member.role) && (
-                  <ProductPricingSettings ws={ws} run={run} busy={busy} />
-                )}
-                {canManage(ws.member.role) && (
-                  <WorkflowSettings ws={ws} run={run} busy={busy} demo={demo} />
-                )}
-                {canManage(ws.member.role) && (
-                  <IntegrationSettings ws={ws} demo={demo} />
-                )}
-                <PushSettings demo={demo} />
-                <EmailSettingsPanel
-                  ws={ws}
-                  busy={busy}
-                  error={error}
-                  run={run}
-                  demo={demo}
-                />
-                <TeamSettings
-                  onAccountChanged={refresh}
-                  ws={ws}
-                  busy={busy}
-                  error={error}
-                  demo={demo}
-                  run={run}
-                />
-                <div className="settings-grid">
-                  <section className="panel">
-                    <SectionTitle
-                      title="Your dealership"
-                      subtitle="Your account and dealership details."
-                    />
-                    <dl className="settings-list">
-                      <dt>Name</dt>
-                      <dd>{ws.org.name}</dd>
-                      <dt>Account</dt>
-                      <dd>{ws.member.name}</dd>
-                      <dt>Role</dt>
-                      <dd>{roleLabel(ws.member.role)}</dd>
-                      <dt>Timezone</dt>
-                      <dd>Eastern Time</dd>
-                      <dt>Environment</dt>
-                      <dd>
-                        <Badge value={demo ? "demo" : "live"} />
-                      </dd>
-                    </dl>
-                  </section>
-                  {ws.member.role === "owner" && <section className="panel">
-                    <SectionTitle
-                      title="Workspace export"
-                      subtitle="Download records as JSON."
-                    />
-                    <p className="muted-copy">
-                      Includes customers, inventory, appointments, tasks, conversations, and deal history. Download original documents from the deal jacket or Document Vault.
-                    </p>
-                    <button className="btn" onClick={exportData}>
-                      <Download size={16} />
-                      Export workspace
-                    </button>
-                    <div className="security-line">
-                      <ShieldCheck size={16} />
-                      Owner access · exports logged
-                    </div>
-                    <div className="security-line">
-                      <Database size={16} />
-                      {demo
-                        ? "Sample data held only in this tab"
-                        : "Original files and bank registers require separate backups"}
-                    </div>
-                  </section>}
-                </div>
-                <section className="panel">
-                  <SectionTitle title="Workspace tools" />
-                  <div className="roadmap-grid">
-                    <div>
-                      <CheckCircle2 />
-                      <h3>Sales and finance</h3>
-                      <p>
-                        Manage customers, appointments, inventory and trade-ins.
-                        Build quotes and F&I menus, print deal paperwork, and
-                        review accounting and commissions.
-                      </p>
-                    </div>
-                    <div>
-                      <Link2 />
-                      <h3>Communication status</h3>
-                      <p>
-                        Email templates, signatures and website lead
-                        acknowledgments are available. Replies appear in
-                        customer activity and Needs attention. {ws.sms_connection?.configured ? "Customer texting is configured. Send from the customer’s Texts tab." : "Customer texts can be saved as drafts while the number is being connected."}
-                      </p>
-                    </div>
-                    <div>
-                      <Users />
-                      <h3>Team access</h3>
-                      <p>
-                        Each staff member uses their own account. Managers can
-                        add salespeople, share account setup links, assign work
-                        and transfer open tasks when someone leaves the team.
-                      </p>
-                    </div>
-                  </div>
-                </section>
-              </>
+              <WorkspaceSettings ws={ws} demo={demo} run={run} busy={busy} error={error} section={recordId}
+                onExport={exportData} onRefresh={refresh} onSection={changeSettings} guard={settingsGuard}
+                onHoursSaved={(hours, revision) => setWs(previous => ({
+                  ...previous, org: {...previous.org, staffed_hours: hours, staffed_hours_revision: revision},
+                }))}
+              />
             )}
             <footer className="workspace-footer">
               <span>

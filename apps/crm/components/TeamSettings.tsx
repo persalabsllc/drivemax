@@ -95,7 +95,7 @@ export function TeamSettings({
           <h2>
             <Users size={18} /> Your team
           </h2>
-          <p>Assign opportunities and give everyone a clear follow-up list.</p>
+          <p>{manager ? "Manage staff access, roles and open assignments." : "View the dealership staff directory and account status."}</p>
         </div>
         {manager && (
           <button
@@ -130,7 +130,7 @@ export function TeamSettings({
               <th>Role</th>
               <th>Access</th>
               {manager && <th>Open tasks</th>}
-              <th>Actions</th>
+              {manager && <th>Actions</th>}
             </tr>
           </thead>
           <tbody>
@@ -165,7 +165,7 @@ export function TeamSettings({
                     }
                   </td>
                 )}
-                <td>
+                {manager && <td>
                   {canEdit(m) && (
                     <div className="team-row-actions">
                       <button
@@ -228,7 +228,7 @@ export function TeamSettings({
                       )}
                     </div>
                   )}
-                </td>
+                </td>}
               </tr>
             ))}
           </tbody>
@@ -237,9 +237,7 @@ export function TeamSettings({
       {manager && (
         <p className="fine-print">
           Create a login with an initial password, or share a private setup
-          link. Phone and address details are visible to managers only. Enable
-          browser or home-screen notifications in Device notifications. Phone
-          numbers remain available for future text alerts.
+          link. Managers can view staff contact details and transfer open tasks when deactivating a user.
         </p>
       )}
       <div className="team-commission-defaults">

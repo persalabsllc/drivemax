@@ -1,0 +1,144 @@
+.workspace-settings {
+  min-width: 0;
+}
+.settings-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 4px;
+  padding: 5px;
+  margin-bottom: 20px;
+  border: 1px solid #dce2e7;
+  border-radius: 11px;
+  background: #edf0f3;
+}
+.settings-tabs [role="tab"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 0 auto;
+  gap: 7px;
+  min-height: 42px;
+  padding: 7px 12px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  font-weight: 650;
+  color: #465467;
+  font-size: 13px;
+}
+.settings-tabs [role="tab"]:hover {
+  background: #e1e7ec;
+}
+.settings-tabs [role="tab"][aria-selected="true"] {
+  color: #8b1a29;
+  background: #fff;
+  border-color: #d2d9e1;
+  box-shadow: 0 1px 3px #18222f13;
+}
+.settings-tabs button:focus-visible,
+.settings-content:focus-visible {
+  outline: 3px solid #36789d;
+  outline-offset: 2px;
+}
+.settings-content {
+  display: grid;
+  gap: 16px;
+  align-content: start;
+  min-width: 0;
+}
+.settings-content > * {
+  min-width: 0;
+}
+.settings-content .panel {
+  margin: 0;
+}
+.settings-content .section-heading {
+  margin-top: 0;
+}
+.settings-signature > .email-settings-card,
+.settings-first-response > .email-settings-card {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  max-width: 720px;
+  background: transparent;
+}
+.settings-signature h2,
+.settings-first-response h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 18px;
+  margin: 0 0 8px;
+}
+.settings-content .settings-facts {
+  display: grid;
+  max-width: 650px;
+  margin: 0;
+}
+.settings-facts div {
+  display: grid;
+  grid-template-columns: minmax(100px, 0.8fr) 1.5fr;
+  gap: 15px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.settings-facts dt {
+  color: #556276;
+  font-size: 13px;
+}
+.settings-facts dd {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.settings-export p {
+  color: #556276;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.settings-export button {
+  margin: 12px 0;
+}
+.settings-export small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #556276;
+  font-size: 12px;
+}
+@media (min-width: 1150px) {
+  .settings-content[aria-labelledby="settings-tab-account"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+  .settings-content .profile-settings,
+  .settings-content .my-sign-in {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 980px) {
+  .settings-tabs [role="tab"] {
+    font-size: 12px;
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 710px) {
+  .settings-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-bottom: 14px;
+  }
+  .settings-tabs [role="tab"] {
+    justify-content: flex-start;
+    white-space: normal;
+    min-height: 44px;
+  }
+  .settings-tabs svg {
+    flex: none;
+  }
+  .settings-content {
+    gap: 12px;
+  }
+}

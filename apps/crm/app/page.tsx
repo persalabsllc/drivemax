@@ -5,10 +5,17 @@ import { IDLE_TIMEOUT_MS } from "../lib/idle-policy";
 import CRM from "../components/CRM";
 import SessionGuard from "../components/SessionGuard";
 export const dynamic = "force-dynamic";
-export default async function Home() {
+export default async function Home({
+  searchParams,
+}: {
+  searchParams: Promise<{ view?: string }>;
+}) {
   const s = await session(),
     idle = await readIdleState();
-  if (!s || !idle) redirect("/login");
+  if (!s || !idle) {
+    const { view } = await searchParams;
+    redirect(view === "settings" ? "/login?destination=account" : "/login");
+  }
   const initial = await workspace(s);
   return (
     <SessionGuard

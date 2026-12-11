@@ -1,4 +1,5 @@
 "use client";
+import { useSettingsEdits } from "./useSettingsEdits";
 import { useState } from "react";
 import { canManage, type Workspace } from "../lib/model";
 const defaults: ([string, string] | null)[] = [
@@ -10,11 +11,14 @@ const defaults: ([string, string] | null)[] = [
   ["12:00", "16:00"],
   null,
 ];
-export function StaffedHours({ ws, demo }: { ws: Workspace; demo: boolean }) {
+export type HoursSaved = (hours: NonNullable<Workspace["org"]["staffed_hours"]>, revision: number) => void;
+export function StaffedHours({ ws, demo, onSaved }: { ws: Workspace; demo: boolean; onSaved?: HoursSaved }) {
   const [hours, setHours] = useState(ws.org.staffed_hours ?? defaults),
     [revision, setRevision] = useState(ws.org.staffed_hours_revision ?? 0),
     [busy, setBusy] = useState(false),
     [status, setStatus] = useState("");
+  const [savedHours, setSavedHours] = useState(hours);
+  useSettingsEdits(JSON.stringify(hours) !== JSON.stringify(savedHours));
   const manager = canManage(ws.member.role);
   function change(day: number, slot: [string, string] | null) {
     setHours((today) => today.map((v, i) => (i === day ? slot : v)));
@@ -28,6 +32,7 @@ export function StaffedHours({ ws, demo }: { ws: Workspace; demo: boolean }) {
         hours.some((s) => s && (!s[0] || !s[1] || s[0] >= s[1]))
       )
         throw Error("Select staffed days with a closing time after opening.");
+      let nextRevision = revision + 1;
       if (!demo) {
         const response = await fetch("/api/staffed-hours", {
           method: "POST",
@@ -36,8 +41,11 @@ export function StaffedHours({ ws, demo }: { ws: Workspace; demo: boolean }) {
         });
         const result = await response.json();
         if (!response.ok) throw Error(result.error);
-        setRevision(result.revision);
+        nextRevision = result.revision;
       }
+      setRevision(nextRevision);
+      setSavedHours(hours);
+      onSaved?.(hours, nextRevision);
       setStatus(
         demo
           ? "Demo schedule updated for this session."

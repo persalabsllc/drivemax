@@ -21,6 +21,7 @@ import {
   type ProtectionPlan,
 } from "../lib/protection-programs";
 import type { ManagementRun } from "./ServiceWorkspace";
+import { useSettingsEdits } from "./useSettingsEdits";
 import { SectionTitle } from "./ui";
 
 export function ProductPricingSettings(props: {
@@ -60,6 +61,7 @@ function PricingEditor({
   const request = useRef({ payload: "", id: "" });
   const changed =
     !saved || JSON.stringify(draft) !== JSON.stringify(saved.draft);
+  useSettingsEdits(approved || JSON.stringify(draft) !== JSON.stringify(saved?.draft ?? proposedPricing));
   const valid = pricingConfigSchema.safeParse(draft);
   const example = valid.success
     ? protectionCost(

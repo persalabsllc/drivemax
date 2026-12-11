@@ -30,7 +30,7 @@ export async function signIn(_: { error: string }, form: FormData) {
     await clearSessionCookies();
     return { error: "Sign-in is temporarily unavailable. Please try again." };
   }
-  redirect("/");
+  redirect(form.get("destination") === "account" ? "/?view=settings" : "/");
 }
 export async function signOut() {
   try {

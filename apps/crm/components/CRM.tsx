@@ -310,6 +310,7 @@ export default function CRM({
   } | null>(null);
   const today = dayKey(),
     customer = ws.customers.find((c) => c.id === selected),
+    attentionCustomer = attentionTask && ws.customers.find((c) => c.id === attentionTask.customer_id),
     openTasks = visibleTasks(ws)
       .filter(isOpenTask)
       .filter(
@@ -323,6 +324,7 @@ export default function CRM({
       ),
     todayVisits = ws.visits.filter((v) => dayKey(v.arrived_at) === today),
     overdue = openTasks.filter((t) => t.due_date < today),
+    dueTasks = openTasks.filter((t) => t.due_date <= today),
     activeCustomerIds = new Set(ws.opportunities.filter(o=>opportunityOpen(o) && (canManage(ws.member.role) || o.assigned_to===myStaffId(ws))).map(o=>o.customer_id)),
     openCustomers = ws.customers.filter(c=>activeCustomerIds.has(c.id)),
     soldMonth = soldThisMonth(ws,today),
@@ -1040,7 +1042,7 @@ export default function CRM({
                   />
                   <Stat
                     title="Follow-ups due"
-                    value={openTasks.filter((t) => t.due_date <= today).length}
+                    value={dueTasks.length}
                     sub={
                       overdue.length
                         ? `${overdue.length} need a little attention`
@@ -1088,7 +1090,16 @@ export default function CRM({
                   <div className="today-drill">
                   {drill==="sold" && (soldMonth.length ? soldMonth.map(o=><button className="drill-row" key={o.id} onClick={()=>openCustomerId(o.customer_id,o.id,"Delivery")}><strong>{findCustomer(o.customer_id)?.name}</strong><span>{o.vehicle_interest || o.title} · {dateLabel(o.sold_on!)}</span></button>) : <p>No sales this month.</p>)}
                   {drill==="customers" && (openCustomers.length ? openCustomers.map(c=><button className="drill-row" key={c.id} onClick={()=>openCustomer(c)}><strong>{c.name}</strong><span>{c.phone || c.email}</span></button>) : <p>No active customers.</p>)}
-                  {drill==="tasks" && (openTasks.some(t=>t.due_date<=today) ? openTasks.filter(t=>t.due_date<=today).map(t=><button className="drill-row" key={t.id} onClick={()=>setAttentionTask(t)}><strong>{t.title}</strong><span>{findCustomer(t.customer_id)?.name} · {dateLabel(t.due_date)}</span></button>) : <p>No follow-ups due.</p>)}
+                  {drill === "tasks" && (dueTasks.length ? dueTasks.map(task => {
+                    const customer = findCustomer(task.customer_id);
+                    return (
+                      <button className="drill-row" key={task.id}
+                        onClick={() => customer ? openCustomer(customer, task.opportunity_id) : setAttentionTask(task)}>
+                        <strong>{task.title}</strong>
+                        <span>{customer ? `${customer.name} · View profile` : "Team task"} · {dateLabel(task.due_date)}</span>
+                      </button>
+                    );
+                  }) : <p>No follow-ups due.</p>)}
                   {drill==="showroom" && (active.length ? active.map(visitCard) : <p>No visitors checked in.</p>)}
                   </div></Modal>}
               </div>
@@ -1550,16 +1561,20 @@ export default function CRM({
         </Modal>
       )}
       {attentionTask &&
-        (findCustomer(attentionTask.customer_id) ? (
+        (attentionCustomer ? (
           <TaskAction
             task={attentionTask}
-            customer={findCustomer(attentionTask.customer_id)!}
+            customer={attentionCustomer}
             ws={ws}
             run={run}
             busy={busy}
+            onOpenCustomer={() => {
+              setAttentionTask(null);
+              openCustomer(attentionCustomer, attentionTask.opportunity_id);
+            }}
             onCompose={(compose) => {
               setAttentionCompose({
-                customer: findCustomer(attentionTask.customer_id)!,
+                customer: attentionCustomer,
                 compose,
               });
               setAttentionTask(null);

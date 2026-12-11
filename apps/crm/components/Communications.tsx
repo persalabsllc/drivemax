@@ -730,6 +730,7 @@ export function TaskAction({
   run,
   busy,
   onCompose,
+  onOpenCustomer,
   onClose,
 }: {
   ws: Workspace;
@@ -738,6 +739,7 @@ export function TaskAction({
   run: RunCommand;
   busy: boolean;
   onCompose: (c: Compose) => void;
+  onOpenCustomer?: () => void;
   onClose: () => void;
 }) {
   const [channel, setChannel] = useState(taskChannel(task)),
@@ -752,6 +754,11 @@ export function TaskAction({
       onClose={onClose}
     >
       <div className="modal-form">
+        {onOpenCustomer && (
+          <button type="button" className="btn" onClick={onOpenCustomer}>
+            View customer profile
+          </button>
+        )}
         <label>
           Action
           <select

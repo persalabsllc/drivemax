@@ -464,6 +464,7 @@
 }
 
 @media (pointer: coarse), (max-width: 600px) {
+  .customer-profile-modal .profile-toolbar .btn,
   .customer-profile-modal :is(.profile-toolbar, .profile-context, .profile-nav, .profile-panel-tools, .profile-rail, .profile-history, .profile-deal-tools) :is(button, select, summary) {
     min-height: 44px;
   }

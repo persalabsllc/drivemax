@@ -18,6 +18,7 @@ export const viewKeys = {
   "Document Vault": "document-vault",
   "F&I Products": "protection",
   Payments: "payments",
+  Collections: "collections",
   "Money owed": "money-owed",
   Accounting: "accounting",
   Service: "service",

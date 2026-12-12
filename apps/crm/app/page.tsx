@@ -14,6 +14,7 @@ export default async function Home({
     idle = await readIdleState();
   if (!s || !idle) {
     const { view } = await searchParams;
+    if (view === "collections") redirect("/login?destination=collections");
     redirect(view === "settings" ? "/login?destination=account" : "/login");
   }
   const initial = await workspace(s);

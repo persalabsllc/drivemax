@@ -17,6 +17,7 @@ export function canAccessView(role: string, view: string) {
   if (
     [
       "Accounting",
+      "Collections",
       "Sales reports",
       "Management reports",
       "Website activity",

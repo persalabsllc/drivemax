@@ -20,14 +20,14 @@ export default async function LoginPage({
       ? reason
       : undefined;
   const signedIn = recover !== "1" && Boolean(await session());
-  const openAccount = Boolean(emailReturn) || destination === "account";
-  if (signedIn && !emailReturn) redirect(openAccount ? "/?view=settings" : "/");
+  const next = emailReturn || destination === "account" ? "account" : destination === "collections" ? "collections" : undefined;
+  if (signedIn && !emailReturn) redirect(next === "account" ? "/?view=settings" : next === "collections" ? "/?view=collections" : "/");
   return (
     <Login
       timedOut={reason === "inactive"}
       emailReturn={emailReturn}
       signedIn={signedIn}
-      openAccount={openAccount}
+      destination={next}
     />
   );
 }

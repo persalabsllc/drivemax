@@ -22,12 +22,12 @@ export default function Login({
   timedOut = false,
   emailReturn,
   signedIn = false,
-  openAccount = false,
+  destination,
 }: {
   timedOut?: boolean;
   emailReturn?: keyof typeof emailNotices;
   signedIn?: boolean;
-  openAccount?: boolean;
+  destination?: "account" | "collections";
 }) {
   const [state, action, pending] = useActionState(signIn, { error: "" });
   const [showPassword, setShowPassword] = useState(false);
@@ -85,8 +85,8 @@ export default function Login({
               action={action}
               aria-describedby={state.error ? "sign-in-error" : undefined}
             >
-              {openAccount && (
-                <input type="hidden" name="destination" value="account" />
+              {destination && (
+                <input type="hidden" name="destination" value={destination} />
               )}
               <label>
                 Email address

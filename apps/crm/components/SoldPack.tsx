@@ -44,6 +44,10 @@ import {
 import { printVehicleSchema } from "../lib/inventory-print";
 import { jacketFiles } from "../lib/jacket-files";
 import { jacketQuote } from "../lib/deal-jacket";
+import {
+  collectionFormsQuote,
+  proposedCollectionTerms,
+} from "../lib/collection-forms";
 import { canDesk } from "../lib/permissions";
 import InventoryPrintMaterials from "./InventoryPrintMaterials";
 import { uploadDocument } from "../lib/document-upload";
@@ -263,6 +267,9 @@ export function SoldPack({
     [insuranceError, setInsuranceError] = useState(""),
     [insuranceRetry, setInsuranceRetry] = useState(0);
   const fullPack = mode === "pack" && !formIds;
+  const financingQuote = fullPack
+    ? collectionFormsQuote(o, workspace.quotes)
+    : null;
   const agreed =
     o.agreed_quote_id &&
     jacketQuote(o, workspace.quotes)?.id === o.agreed_quote_id;
@@ -519,6 +526,58 @@ export function SoldPack({
     );
     return false;
   }
+  async function financingPages() {
+    if (!financingQuote)
+      throw new Error("Select the agreed Drive Max financed proposal.");
+    if (demo) {
+      const { buildCollectionFormsPdf } = await import(
+        "../lib/collection-forms-pdf"
+      );
+      return buildCollectionFormsPdf(
+        proposedCollectionTerms(o, customer, financingQuote),
+      );
+    }
+    const response = await fetch(
+      `/api/opportunities/${o.id}/retail-installment?collectionForms=1&quoteId=${financingQuote.id}`,
+      { cache: "no-store" },
+    );
+    if (!response.ok) {
+      const result = await response.json().catch(() => null);
+      throw new Error(result?.error || "Unable to load the financing forms.");
+    }
+    return new Uint8Array(await response.arrayBuffer());
+  }
+  async function openFinancingForms() {
+    const tab = window.open("", "_blank");
+    if (!tab) {
+      setError(
+        "Allow a PDF window to open, then select the financing forms again.",
+      );
+      return;
+    }
+    tab.opener = null;
+    tab.document.title = "Drive Max financing forms";
+    tab.document.body.textContent = "Preparing financing forms…";
+    setWorking(true);
+    setError("");
+    try {
+      const bytes = await financingPages();
+      const file = URL.createObjectURL(
+        new Blob([new Uint8Array(bytes)], { type: "application/pdf" }),
+      );
+      tab.location.href = file;
+      setTimeout(() => URL.revokeObjectURL(file), 300000);
+    } catch (err) {
+      tab.close();
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Unable to prepare financing forms.",
+      );
+    } finally {
+      setWorking(false);
+    }
+  }
   async function output(print: boolean, test = false) {
     if (needsAgreement) {
       setError(
@@ -621,6 +680,7 @@ export function SoldPack({
             guideDraftFromTerms(reviewedGuide, 0),
           ),
         );
+        if (financingQuote) await append(await financingPages());
         if (customWarranty) {
           const response = await fetch("/api/deal-files/" + writtenWarranty, {
             cache: "no-store",
@@ -801,6 +861,24 @@ export function SoldPack({
           <X size={20} />
         </button>
       </header>
+      {financingQuote && (
+        <section className="print-preflight">
+          <h3>Drive Max financing forms</h3>
+          <p>
+            The signing packet includes the optional debit card authorization
+            and vehicle recovery acknowledgment. Leave the separate appointment
+            page unsigned until a voluntary handoff is arranged after default.
+          </p>
+          <button
+            className="btn small"
+            type="button"
+            disabled={disabled}
+            onClick={openFinancingForms}
+          >
+            <FileText size={15} /> Open financing forms separately
+          </button>
+        </section>
+      )}
       {fullPack && closed && (
         <section className="print-preflight">
           <h3>Reprint archived paperwork</h3>
@@ -1036,6 +1114,11 @@ export function SoldPack({
           )}
         </div>
       )}
+      {error && (
+        <p className="form-error paperwork-alert" role="alert">
+          {error}
+        </p>
+      )}
       <div hidden={originalOnly}>
         <div className="paperwork-toolbar">
           <button
@@ -1083,11 +1166,6 @@ export function SoldPack({
                 : "Print text only"}
           </button>
         </div>
-        {error && (
-          <p className="form-error paperwork-alert" role="alert">
-            {error}
-          </p>
-        )}
         {confirmClose && (
           <div className="paperwork-unsaved">
             <p>You have unsaved corrections.</p>

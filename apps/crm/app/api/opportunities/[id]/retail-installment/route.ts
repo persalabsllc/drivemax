@@ -9,6 +9,12 @@ import {
   retailInstallmentDetailsSchema,
 } from "../../../../../lib/retail-installment";
 import { buildRetailInstallmentPdf } from "../../../../../lib/retail-installment-pdf";
+import {
+  collectionFormsQuote,
+  issuedCollectionTerms,
+  proposedCollectionTerms,
+} from "../../../../../lib/collection-forms";
+import { buildCollectionFormsPdf } from "../../../../../lib/collection-forms-pdf";
 import { db, session } from "../../../../../lib/server";
 
 export const runtime = "nodejs";
@@ -35,10 +41,10 @@ const requestSchema = z.object({
 const hash = (value: Buffer | string) =>
   createHash("sha256").update(value).digest("hex");
 
-async function authorized({ params }: Params) {
+async function authorized({ params }: Params, allowAssignedForms = false) {
   const actor = await session();
   if (!actor) return json({ error: "Sign in to open this contract." }, 401);
-  if (!canDesk(actor.role))
+  if (!canDesk(actor.role) && !(allowAssignedForms && actor.role === "sales"))
     return json({ error: "Desking access required." }, 403);
   const { id } = await params;
   if (!z.uuid().safeParse(id).success)
@@ -51,7 +57,8 @@ async function authorized({ params }: Params) {
     .eq("id", id)
     .maybeSingle();
   if (error) return unavailable();
-  if (!data) return json({ error: "Opportunity unavailable." }, 404);
+  if (!data || (!canDesk(actor.role) && data.assigned_to !== actor.staff_id))
+    return json({ error: "Opportunity unavailable." }, 404);
   return { client, actor, opportunity: data as Opportunity };
 }
 
@@ -178,11 +185,55 @@ async function original(ctx: Context, fileId: string) {
   return pdf(bytes, name);
 }
 
+async function collectionForms(ctx: Context, expectedQuote: string | null) {
+  const id = selectedQuoteId(ctx.opportunity);
+  if (!id || (expectedQuote && id !== expectedQuote))
+    return json(
+      { error: "The selected proposal changed. Reopen the sold pack." },
+      409,
+    );
+  const deal = await currentDeal(ctx, id);
+  if (deal instanceof Response) return deal;
+  if (!collectionFormsQuote(ctx.opportunity, [deal.quote]))
+    return json(
+      { error: "An agreed Drive Max financed proposal is required." },
+      409,
+    );
+  const issued = await ctx.client
+    .from("dmcrm_retail_installments")
+    .select("snapshot")
+    .match(scope(ctx))
+    .eq("customer_id", ctx.opportunity.customer_id)
+    .eq("quote_id", id)
+    .maybeSingle();
+  if (issued.error) return unavailable();
+  try {
+    const terms = issued.data
+      ? issuedCollectionTerms(issued.data.snapshot)
+      : proposedCollectionTerms(ctx.opportunity, deal.customer, deal.quote);
+    const { fonts } = await protectionPdfAssets();
+    return pdf(
+      Buffer.from(await buildCollectionFormsPdf(terms, fonts)),
+      "Drive-Max-Financing-Forms-" + terms.dealNumber + ".pdf",
+    );
+  } catch (err) {
+    return json(
+      {
+        error:
+          err instanceof Error ? err.message : "Financing forms unavailable.",
+      },
+      422,
+    );
+  }
+}
+
 export async function GET(req: Request, params: Params) {
   try {
-    const ctx = await authorized(params);
-    if (ctx instanceof Response) return ctx;
     const url = new URL(req.url);
+    const forms = url.searchParams.get("collectionForms") === "1";
+    const ctx = await authorized(params, forms);
+    if (ctx instanceof Response) return ctx;
+    if (forms) return collectionForms(ctx, url.searchParams.get("quoteId"));
     const fileId = url.searchParams.get("fileId");
     if (fileId)
       return z.uuid().safeParse(fileId).success

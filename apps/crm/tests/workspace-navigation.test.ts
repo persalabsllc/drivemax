@@ -17,6 +17,8 @@ test("workspace routes accept old links and enforce staff access", () => {
   assert.equal(readView("work", "sales"), "Overview");
   assert.equal(readView("money-owed", "owner"), "Money owed");
   assert.equal(readView("money-owed", "finance"), "Overview");
+  for (const role of ["owner", "manager"]) assert.equal(readView("collections", role), "Collections");
+  for (const role of ["finance", "sales", ""]) assert.equal(readView("collections", role), "Overview");
   assert.equal(readProfileTab("desking", "finance"), "Desking");
   assert.equal(readProfileTab("desking", "sales"), "Activity");
   assert.equal(readProfileTab("service", "sales"), "Activity");

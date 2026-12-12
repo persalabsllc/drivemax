@@ -81,6 +81,7 @@ import {
   RefreshCw,
   Calculator,
   CreditCard,
+  BookOpen,
 } from "lucide-react";
 
 import { Avatar, Badge, Modal, Empty, SectionTitle } from "./ui";
@@ -110,6 +111,7 @@ import { TaskAction, MessageComposer, type Compose } from "./Communications";
 import { CustomerSearch } from "./CustomerSearch";
 import { Accounting } from "./Accounting";
 import { Payments } from "./Payments";
+import { CollectionsWorkspace } from "./CollectionsWorkspace";
 import { TradeIntake } from "./TradeIntake";
 import { seedSalesWorkspace } from "../lib/sales-work-demo";
 import { seedOperations } from "../lib/operations-demo";
@@ -121,7 +123,7 @@ import { signOut } from "../app/login/actions";
 const navGroups = [
   { name: "Sales", items: [["Customers", Users], ["Conversations", MessageSquare], ["Website chat", MessageSquare], ["Showroom", DoorOpen], ["Planner", CalendarDays], ["Desking", FileText]] },
   { name: "Inventory", items: [["Inventory", Car], ["Appraisals", Calculator], ["Trade-ins", RefreshCw]] },
-  { name: "Business office", items: [["Money owed", Calculator], ["Payments", CreditCard], ["Accounting", TrendingUp], ["Title Clerk", ShieldCheck], ["Document Vault", FolderLock], ["F&I Products", ShieldCheck], ["Service", Car]] },
+  { name: "Business office", items: [["Money owed", Calculator], ["Payments", CreditCard], ["Collections", BookOpen], ["Accounting", TrendingUp], ["Title Clerk", ShieldCheck], ["Document Vault", FolderLock], ["F&I Products", ShieldCheck], ["Service", Car]] },
   { name: "Reports", items: [["Sales reports", Target], ["Management reports", LayoutDashboard], ["Website activity", TrendingUp], ["Customer gallery", Camera]] },
 ] as const;
 const recordParam: Partial<Record<View,string>> = {Workspace:"section","Money owed":"opportunity",Payments:"payment",Inventory:"stock","Title Clerk":"case",Service:"order","Website chat":"thread"};
@@ -899,6 +901,8 @@ export default function CRM({
                         "Expected funds, recorded receipts, and every outstanding balance.",
                       Payments:
                         "Collect a card payment and print a customer receipt.",
+                      Collections:
+                        "Track your in-house accounts, collect payments, and review the portfolio.",
                       Accounting:
                         "Your inventory investment, deal profit, and team earnings.",
                       Conversations:
@@ -1118,6 +1122,7 @@ export default function CRM({
               <Accounting onRefresh={refresh} ws={ws} run={run} busy={busy} demo={demo} />
             )}
             {view === "Payments" && <Payments ws={ws} demo={demo} />}
+            {view === "Collections" && canManage(ws.member.role) && <CollectionsWorkspace ws={ws} demo={demo} />}
             {view === "Trade-ins" && canManage(ws.member.role) && (
               <TradeIntake
                 ws={ws}

@@ -36,6 +36,7 @@ import "./workspace-settings.css";
 import "./desk-shell.css";
 import "./desk-pencil.css";
 import "./profile-overview.css";
+import "./collections.css";
 export const metadata: Metadata = {
   title: "Drive Max CRM",
   applicationName: "Drive Max CRM",

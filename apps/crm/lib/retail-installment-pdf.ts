@@ -9,7 +9,7 @@ import {
 } from "pdf-lib";
 import type { RetailInstallmentContract } from "./retail-installment";
 
-type FontBytes = { regular: Uint8Array; bold: Uint8Array };
+export type FontBytes = { regular: Uint8Array; bold: Uint8Array };
 type TextBlock = { text: string; bold?: boolean; size?: number };
 type Cell = TextBlock[];
 type Row = { cells: Cell[]; shaded?: boolean; alignLast?: boolean };
@@ -84,7 +84,7 @@ function wrapped(
 
 // All positions are in US-letter points. Table and paragraph overflow always
 // starts a new printable page; accepted legal text and customer names are never truncated.
-class ContractPages {
+export class ContractPages {
   private page!: PDFPage;
   private y = 0;
   private sectionTitle = "";
@@ -133,15 +133,15 @@ class ContractPages {
     this.y -= points;
   }
 
-  paragraph(text: string, bold = false, size = 11.8, after = 6) {
+  paragraph(text: string, bold = false, size = 11.8, after = 6, inset = 0) {
     const font = bold ? this.bold : this.regular;
     const leading = size * 1.21;
-    const lines = wrapped(text, font, size, usable);
+    const lines = wrapped(text, font, size, usable - inset);
     this.reserve(Math.min(lines.length, 2) * leading);
     for (const line of lines) {
       this.reserve(leading);
       this.page.drawText(line, {
-        x: margin,
+        x: margin + inset,
         y: this.y - size,
         font,
         size,
@@ -150,6 +150,19 @@ class ContractPages {
       this.y -= leading;
     }
     this.gap(after);
+  }
+
+  choice(text: string) {
+    this.reserve(29);
+    this.page.drawRectangle({
+      x: margin,
+      y: this.y - 12,
+      width: 10,
+      height: 10,
+      borderWidth: 1,
+      borderColor: slate,
+    });
+    this.paragraph(text, false, 11.3, 5, 17);
   }
 
   heading(title: string) {
@@ -248,48 +261,45 @@ class ContractPages {
     }
   }
 
+  signatureLine(label: string, dateLabel = "Date") {
+    const lines = wrapped(label, this.bold, 10, usable - 145);
+    this.reserve(lines.length * 13 + 48);
+    this.gap(34);
+    const right = width - margin;
+    for (const [start, end] of [
+      [margin, right - 145],
+      [right - 122, right],
+    ]) {
+      this.page.drawLine({
+        start: { x: start, y: this.y },
+        end: { x: end, y: this.y },
+        color: slate,
+        thickness: 0.8,
+      });
+    }
+    this.page.drawText(dateLabel, {
+      x: right - 122,
+      y: this.y - 13,
+      font: this.regular,
+      size: 10,
+      color: ink,
+    });
+    this.gap(3);
+    for (const line of lines) this.paragraph(line, true, 10, 0);
+    this.gap(3);
+  }
+
   signatures(
     buyer: string,
     coBuyer: string | undefined,
     rep: string,
     title: string,
   ) {
-    const field = (label: string, name: string, position?: string) => {
-      const lines = wrapped(
-        label + " • " + name + (position ? ", " + position : ""),
-        this.bold,
-        10,
-        usable - 145,
-      );
-      this.reserve(lines.length * 13 + 48);
-      this.gap(34);
-      const right = width - margin;
-      this.page.drawLine({
-        start: { x: margin, y: this.y },
-        end: { x: right - 145, y: this.y },
-        color: slate,
-        thickness: 0.8,
-      });
-      this.page.drawLine({
-        start: { x: right - 122, y: this.y },
-        end: { x: right, y: this.y },
-        color: slate,
-        thickness: 0.8,
-      });
-      this.page.drawText("Date", {
-        x: right - 122,
-        y: this.y - 13,
-        font: this.regular,
-        size: 10,
-        color: ink,
-      });
-      this.gap(3);
-      for (const line of lines) this.paragraph(line, true, 10, 0);
-      this.gap(3);
-    };
-    field("Buyer", buyer);
-    if (coBuyer) field("Co-buyer", coBuyer);
-    field("For Drive Max Used Cars LLC", rep, title);
+    this.signatureLine("Buyer • " + buyer);
+    if (coBuyer) this.signatureLine("Co-buyer • " + coBuyer);
+    this.signatureLine(
+      "For Drive Max Used Cars LLC • " + rep + (title ? ", " + title : ""),
+    );
   }
 
   footers(deal: string) {
@@ -325,17 +335,12 @@ class ContractPages {
   }
 }
 
-export async function buildRetailInstallmentPdf(
-  c: RetailInstallmentContract,
-  fonts?: FontBytes,
+export async function createContractPages(
+  pdf: PDFDocument,
+  fonts: FontBytes | undefined,
+  data: unknown,
   draft = false,
-): Promise<Uint8Array> {
-  if (c.version !== 1)
-    throw new Error("This retail installment contract edition is unavailable.");
-  const pdf = await PDFDocument.create();
-  pdf.setTitle("Retail Installment Sale Contract — " + c.dealNumber);
-  pdf.setAuthor("Drive Max Used Cars LLC");
-  pdf.catalog.getOrCreateViewerPreferences().setPrintScaling(PrintScaling.None);
+) {
   if (fonts) pdf.registerFontkit(fontkit);
   const regular = await pdf.embedFont(
     fonts?.regular ?? StandardFonts.TimesRoman,
@@ -360,8 +365,22 @@ export async function buildRetailInstallmentPdf(
     } else if (value && typeof value === "object")
       Object.values(value).forEach(checkText);
   };
-  checkText(c);
-  const p = new ContractPages(pdf, regular, bold, draft);
+  checkText(data);
+  return new ContractPages(pdf, regular, bold, draft);
+}
+
+export async function buildRetailInstallmentPdf(
+  c: RetailInstallmentContract,
+  fonts?: FontBytes,
+  draft = false,
+): Promise<Uint8Array> {
+  if (c.version !== 1)
+    throw new Error("This retail installment contract edition is unavailable.");
+  const pdf = await PDFDocument.create();
+  pdf.setTitle("Retail Installment Sale Contract — " + c.dealNumber);
+  pdf.setAuthor("Drive Max Used Cars LLC");
+  pdf.catalog.getOrCreateViewerPreferences().setPrintScaling(PrintScaling.None);
+  const p = await createContractPages(pdf, fonts, c, draft);
   const half = [usable / 2, usable / 2],
     numbers = [usable - 132, 132];
   const pair = (...cells: Cell[]) => p.row({ cells }, half);

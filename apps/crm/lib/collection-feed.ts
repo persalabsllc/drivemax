@@ -3,7 +3,6 @@ import type {
   CollectionEntry,
   CollectionTerms,
 } from "./collections";
-import type { RetailInstallmentContract } from "./retail-installment";
 
 export type CollectionReceipt = {
   id: string;
@@ -89,7 +88,15 @@ export type CollectionSource = {
   hold: string | null;
   contractId: string | null;
   contractQuoteId: string | null;
-  contract: RetailInstallmentContract | null;
+  contract:
+    | (CollectionTerms & {
+        cashDown: number;
+        dealNumber: string;
+        buyer: { name: string };
+        coBuyer: { name: string | null } | null;
+        vehicle: { description: string; stockNumber: string; vin: string };
+      })
+    | null;
   cost: string | null;
   recon: string | null;
   entries: SourceEntry[];

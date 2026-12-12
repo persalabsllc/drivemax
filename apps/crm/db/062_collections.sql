@@ -75,7 +75,14 @@ select jsonb_build_object(
   'id',s.id,'opportunityId',s.opportunity_id,'customerId',s.customer_id,'date',s.sold_on,
   'status',s.status,'unwoundOn',(s.unwound_at at time zone 'America/New_York')::date,
   'buyerName',s.snapshot#>>'{customer,name}',
-  'vehicleName',s.quote->>'vehicle','contractId',ri.file_id,'contractQuoteId',ri.quote_id,'contract',ri.snapshot,
+  'vehicleName',s.quote->>'vehicle','contractId',ri.file_id,'contractQuoteId',ri.quote_id,
+  'contract',case when ri.file_id is not null then jsonb_build_object(
+    'purchaseDate',ri.snapshot->'purchaseDate','firstDueDate',ri.snapshot->'firstDueDate','finalDueDate',ri.snapshot->'finalDueDate',
+    'amountFinanced',ri.snapshot->'amountFinanced','contractRate',ri.snapshot->'contractRate','financeCharge',ri.snapshot->'financeCharge',
+    'regularCount',ri.snapshot->'regularCount','regularPayment',ri.snapshot->'regularPayment','finalPayment',ri.snapshot->'finalPayment',
+    'totalPayments',ri.snapshot->'totalPayments','cashDown',ri.snapshot->'cashDown','dealNumber',ri.snapshot->'dealNumber',
+    'buyer',jsonb_build_object('name',ri.snapshot#>'{buyer,name}'),'coBuyer',jsonb_build_object('name',ri.snapshot#>'{coBuyer,name}'),
+    'vehicle',jsonb_build_object('description',ri.snapshot#>'{vehicle,description}','stockNumber',ri.snapshot#>'{vehicle,stockNumber}','vin',ri.snapshot#>'{vehicle,vin}')) end,
   'cost',coalesce(s.accounting->>'vehicle_cost',s.quote#>>'{vehicle_details,cost}',s.snapshot#>>'{opportunity,vehicle_details,cost}'),
   'recon',coalesce(s.accounting->>'recon',s.quote#>>'{vehicle_details,recon}',s.snapshot#>>'{opportunity,vehicle_details,recon}'),
   'hold',(select nullif(note,'') from public.dmcrm_collection_holds h where h.org_id=p_org and h.sale_id=p_sale),
@@ -96,16 +103,21 @@ revoke all on function public.dmcrm_collection_source(uuid,uuid) from public,ano
 
 create function public.dmcrm_collection_feed(p_org uuid,p_sale uuid default null) returns jsonb
 language sql stable security definer set search_path='' as $$
-select jsonb_build_object('rows',coalesce((select jsonb_agg(jsonb_build_object('revision',md5(raw::text),'source',raw) order by id)
-  from (select s.id,public.dmcrm_collection_source(p_org,s.id) as raw from public.dmcrm_sales s
+with sources as materialized (
+  select s.id,public.dmcrm_collection_source(p_org,s.id) as raw from public.dmcrm_sales s
     where s.org_id=p_org and (p_sale is null or s.id=p_sale)
       and (s.status='sold' or (p_sale is null and s.status='unwound' and exists(
         select 1 from public.dmcrm_retail_installments r where r.org_id=s.org_id and r.opportunity_id=s.opportunity_id
         and r.customer_id=s.customer_id and r.quote_id::text=s.snapshot#>>'{quote,id}' and r.created_at<=s.unwound_at)))
-      and s.snapshot#>>'{quote,values,mode}'='finance' and s.snapshot#>>'{quote,values,financingSource}'='drive-max') rows),'[]'),
+      and s.snapshot#>>'{quote,values,mode}'='finance' and s.snapshot#>>'{quote,values,financingSource}'='drive-max'
+)
+select jsonb_build_object('rows',coalesce((select jsonb_agg(jsonb_build_object('revision',md5(raw::text),'source',raw) order by id)
+  from sources),'[]'),
   'unmatched',coalesce((select jsonb_agg(jsonb_build_object('id',p.id,'buyerName',p.payer_name,'vehicleName',p.vehicle_name,
       'reason','A live financing payment has no sale match. Match the receipt in Business Office before collecting.'))
-    from public.dmcrm_card_payments p where p_sale is null and p.org_id=p_org and p.opportunity_id is null
+    from public.dmcrm_card_payments p where p_sale is null and p.org_id=p_org and not exists(
+      select 1 from public.dmcrm_sales matched where matched.org_id=p.org_id and matched.opportunity_id=p.opportunity_id
+        and matched.snapshot#>>'{quote,values,mode}'='finance' and matched.snapshot#>>'{quote,values,financingSource}'='drive-max')
       and lower(trim(p.purpose))='financing payment' and p.status='paid' and p.livemode is true
       and not exists(select 1 from public.dmcrm_money_entries e where e.org_id=p.org_id and e.card_payment_id=p.id)
       and not exists(select 1 from public.dmcrm_manual_card_matches m where m.org_id=p.org_id and m.payment_id=p.id)),'[]'))

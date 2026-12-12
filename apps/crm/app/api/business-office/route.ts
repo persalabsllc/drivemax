@@ -141,7 +141,16 @@ export async function POST(request: Request) {
       actor.role !== "owner"
     )
       return json({ error: "Owner access required." }, 403);
-    const result = await db().rpc("dmcrm_office_command", {
+    const client = db();
+    if (parsed.data.action === "funding_settlement") {
+      const held = await client.from("dmcrm_sales").select("id")
+        .eq("org_id", actor.org_id).eq("id", parsed.data.sale_id)
+        .eq("snapshot->quote->values->>mode", "finance")
+        .eq("snapshot->quote->values->>financingSource", "drive-max").maybeSingle();
+      if (held.error) return json({ error: "Unable to verify the sale’s funding source." }, 503);
+      if (held.data) return json({ error: "Drive Max holds this contract. No outside lender settlement is due." }, 409);
+    }
+    const result = await client.rpc("dmcrm_office_command", {
       p_org: actor.org_id,
       p_actor: actor.user_id,
       p_data: parsed.data,

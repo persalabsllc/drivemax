@@ -5,6 +5,7 @@ import {
   defaultQuote,
 } from "./model";
 import { type InventoryVehicle, type Trade } from "./vehicles";
+import { driveMaxLenderFinance, isDriveMaxFinancing } from "./finance";
 const tradeKeys: (keyof Trade)[] = [
   "vin",
   "mileage",
@@ -59,6 +60,34 @@ export function deskingDraft(
     selectedDown: base.selectedDown ?? 0,
   };
 }
+export function setDeskFinancingSource(
+  draft: QuoteValues,
+  source: "external" | "drive-max",
+  vehicleModelYear?: number,
+): QuoteValues {
+  if (source === "drive-max")
+    return { ...draft, financingSource: source, vehicleModelYear };
+  // A previously saved in-house proposal carries the dealer as its accounting lender.
+  // Drop those dealer terms when the desk chooses outside financing for a new proposal.
+  const externalTerms = (f: QuoteValues["lenderFinance"]) =>
+    f?.lender === driveMaxLenderFinance.lender ? undefined : f;
+  return {
+    ...draft,
+    financingSource: source,
+    purchaseDate: undefined,
+    vehicleModelYear: undefined,
+    rebateAmount: undefined,
+    rebateSource: undefined,
+    ...(isDriveMaxFinancing(draft) && {
+      lenderFinance: externalTerms(draft.lenderFinance),
+      financeOptions: draft.financeOptions?.map((term) => ({
+        ...term,
+        lenderFinance: externalTerms(term.lenderFinance),
+      })),
+    }),
+  };
+}
+
 export function selectedDeskingValues(draft: QuoteValues): QuoteValues {
   const { terms, downs } = deskingPaymentOptions(draft);
   const selected = terms[draft.selectedOption ?? 2];
@@ -66,7 +95,15 @@ export function selectedDeskingValues(draft: QuoteValues): QuoteValues {
     ...draft,
     apr: draft.mode === "cash" ? 0 : selected.apr,
     months: selected.months,
-    lenderFinance: selected.lenderFinance,
+    ...(isDriveMaxFinancing(draft)
+      ? {
+          financeOptions: terms.map((term) => ({
+            ...term,
+            lenderFinance: driveMaxLenderFinance,
+          })),
+          lenderFinance: driveMaxLenderFinance,
+        }
+      : { lenderFinance: selected.lenderFinance }),
     downPayment:
       draft.mode === "cash"
         ? draft.downPayment

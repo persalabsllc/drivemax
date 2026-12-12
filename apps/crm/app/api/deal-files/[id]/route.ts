@@ -32,6 +32,12 @@ export async function GET(
     if (o?.assigned_to !== s.staff_id)
       return new Response("Access denied", { status: 403 });
   }
+  // Issued installments can also recover a just-issued file during a storage interruption.
+  if (f.path === `${s.org_id}/${f.opportunity_id}/retail-installment/${id}.pdf`) {
+    const url = new URL(`/api/opportunities/${f.opportunity_id}/retail-installment`, req.url);
+    url.searchParams.set("fileId", id);
+    return new Response(null, { status: 302, headers: { Location: url.toString(), "Cache-Control": "private, no-store" } });
+  }
   const { data, error: e } = await d.storage
     .from("dmcrm-deal-files")
     .createSignedUrl(

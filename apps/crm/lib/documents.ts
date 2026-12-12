@@ -1,4 +1,5 @@
 import { jacketQuote } from "./deal-jacket";
+import { assignedRebate, isDriveMaxFinancing } from "./finance";
 import manifest from "../assets/forms/manifest.json";
 import titleManifest from "../assets/forms/title-forms.json";
 import { fiBillOfSale } from "./fi-menu";
@@ -175,7 +176,7 @@ export function documentContext(
     "dealer.name_address":
       "DRIVE MAX USED CARS LLC\n6210 Old US Hwy 70 W, New Bern, NC 28562",
     "deal.number": o.id.slice(0, 8).toUpperCase(),
-    "deal.date": date(o.sold_on || dayKey()),
+    "deal.date": date(q && isDriveMaxFinancing(q.values) ? q.values.purchaseDate : o.sold_on || dayKey()),
     "deal.delivery_date": date(o.sold_on),
     "vehicle.year": String(v?.year ?? ""),
     "vehicle.make": v?.make ?? "",
@@ -251,7 +252,12 @@ export function documentContext(
         f.price + f.docFee + (f.addOns ?? 0) - f.tradeAllowance,
       ),
       "deal.total_fees": dollars(m.tax + f.titleFee + (f.otherTaxes ?? 0)),
-      "deal.net_sale_total": dollars(m.total - f.payoff),
+      // On the Buyer's Order D is A + B + C, before the separately printed rebate and lien payoff.
+      "deal.net_sale_total": dollars(m.total - f.payoff + assignedRebate(f)),
+      ...(isDriveMaxFinancing(f) ? {
+        "deal.is_in_house": true,
+        "deal.rebates": dollars(assignedRebate(f)),
+      } : {}),
       "deal.down_payment": dollars(f.downPayment),
       "deal.balance": dollars(m.balance),
       "deal.amount_financed":
@@ -260,6 +266,17 @@ export function documentContext(
     });
   }
   return out;
+}
+// An agreed in-house proposal records all consideration. Older manual entries
+// in these Bill of Sale boxes must not count the same cash or rebate again.
+const agreedSettlementFields = new Set([
+  "net_sale_total", "total_trade_payoff", "rebates", "cash_deposit",
+  "additional_cash_down", "deferred_down_credit", "other_credit_description",
+  "other_credit", "balance_due", "prepaid_finance_charges", "amount_financed",
+]);
+
+export function agreedSettlementField(form: FormTemplate, field: FormField, context: PaperValues) {
+  return form.id === "bill-of-sale" && context["deal.is_in_house"] === true && agreedSettlementFields.has(field.name);
 }
 export function formValues(
   form: FormTemplate,
@@ -272,6 +289,10 @@ export function formValues(
   for (const f of form.pages.flatMap((p) => p.fields)) {
     if (f.section && f.section !== section) {
       out[fieldKey(f)] = f.type === "checkbox" ? false : "";
+      continue;
+    }
+    if (agreedSettlementField(form, f, context)) {
+      out[fieldKey(f)] = (f.key ? context[f.key] : undefined) ?? "";
       continue;
     }
     let value = f.key ? common[f.key] : undefined;

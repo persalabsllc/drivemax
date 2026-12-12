@@ -8,12 +8,14 @@ import {
 } from "../lib/deal-jacket";
 import {
   quoteMath,
+  dayKey,
   fullMoney,
   type Workspace,
   type Opportunity,
   type Command,
 } from "../lib/model";
 import { canDesk, canManage } from "../lib/permissions";
+import { isDriveMaxFinancing } from "../lib/finance";
 import { productsTotal } from "../lib/operations";
 import { DealDeposits } from "./DealDeposits";
 import { Modal } from "./ui";
@@ -45,6 +47,12 @@ export function SaleReview({
   const [reason, setReason] = useState("");
   const q = quotes.find((q) => q.id === choice);
   const totals = q && quoteMath(q.values);
+  const inHouse = !paper && q && isDriveMaxFinancing(q.values);
+  const futurePurchase = !!(
+    inHouse &&
+    q.values.purchaseDate &&
+    q.values.purchaseDate > dayKey()
+  );
   const ready = paper
     ? canManage(ws.member.role) && reason.trim().length >= 8
     : permitted
@@ -56,7 +64,7 @@ export function SaleReview({
         className="modal-form"
         onSubmit={async (e) => {
           e.preventDefault();
-          if (!ready || !confirmed) return;
+          if (!ready || !confirmed || futurePurchase) return;
           const result = await run(
             {
               type: "close_opportunity",
@@ -110,6 +118,14 @@ export function SaleReview({
           <>
             <dl className="desk-review-figures">
               {[
+                ...(inHouse
+                  ? [
+                      [
+                        "Contract purchase / recorded sale date",
+                        q.values.purchaseDate || "Set in desking",
+                      ],
+                    ]
+                  : []),
                 [
                   "Out-the-door after trade and payoff",
                   fullMoney(totals.total),
@@ -131,7 +147,7 @@ export function SaleReview({
                       "/mo · " +
                       q.values.months +
                       " months · " +
-                      q.values.apr +
+                      totals.disclosedApr +
                       "% APR",
                 ],
                 [
@@ -147,6 +163,12 @@ export function SaleReview({
                 </div>
               ))}
             </dl>
+            {futurePurchase && (
+              <p className="form-error">
+                You can close this in-house sale on or after its contract
+                purchase date.
+              </p>
+            )}
             {!canAgree(o, q) && (
               <p className="form-error">
                 Verify the vehicle VIN and tax in Desking and save a reviewed
@@ -216,7 +238,10 @@ export function SaleReview({
             {error}
           </p>
         )}
-        <button className="btn primary" disabled={busy || !ready || !confirmed}>
+        <button
+          className="btn primary"
+          disabled={busy || !ready || !confirmed || futurePurchase}
+        >
           Confirm sale
         </button>
       </form>

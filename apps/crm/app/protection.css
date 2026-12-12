@@ -453,3 +453,7 @@
 @media(max-width:520px){.claims-stats button{padding:14px}.claims-stats strong{font-size:23px}.claims-form-grid{grid-template-columns:1fr}.claims-dialog-body{padding:18px}.claims-row-main{padding:14px;gap:10px}.claims-row-main strong{gap:6px}.claim-row-amount strong{font-size:17px}.claims-report-controls{align-items:flex-start}.claims-list-controls{gap:10px}.protection-claims .claims-search{flex-basis:100%}}
 
 .protection-claims .claims-list-controls select{width:auto;max-width:100%}
+
+.installment-details { margin: 0; padding: 0; min-width: 0; border: 0; }
+.installment-details fieldset { min-width: 0; margin: 0 0 14px; border: 1px solid var(--line); border-radius: 8px; padding: 14px; }
+.installment-details legend { font-weight: 650; padding: 0 5px; }

@@ -1,3 +1,4 @@
+import { calculateQuote, isDriveMaxFinancing } from "./finance";
 import type { Opportunity, Quote, QuoteValues } from "./model";
 import type { Trade } from "./vehicles";
 
@@ -78,6 +79,10 @@ export function canAgree(o: Opportunity, q: Quote) {
     currentVehicleQuote(o, q) &&
     currentTrade(o, q) &&
     !!q.vehicle_details?.vin &&
+    (!isDriveMaxFinancing(q.values) ||
+      (q.vehicle_details.year === q.values.vehicleModelYear &&
+       (o.vehicle_details?.year == null || o.vehicle_details.year === q.values.vehicleModelYear) &&
+       calculateQuote(q.values).installment?.errors.length === 0)) &&
     reviewedTax(q.values)
   );
 }

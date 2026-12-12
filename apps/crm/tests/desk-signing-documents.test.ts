@@ -139,3 +139,37 @@ test("outside products route to the provider and a mismatched vehicle cannot ope
   ws.member.role = "sales";
   assert.equal(show(ws), "");
 });
+
+test("installment printing appears separately for the agreed in-house deal and its closing snapshot", () => {
+  const { ws, o, agreed } = sample();
+  agreed.values = {
+    ...agreed.values,
+    mode: "finance",
+    lenderFinance: {
+      lender: "Drive Max Used Cars LLC",
+      buyRate: null,
+      reserveOverride: null,
+      payoutPercent: 0,
+      lenderFees: 0,
+    },
+  };
+  const label = /Drive Max retail installment contract/;
+  assert.doesNotMatch(show(ws), label);
+  agreed.values.financingSource = "drive-max";
+  assert.match(show(ws), label);
+  assert.match(show(ws), /Prepare Sold Pack/);
+  agreed.values.mode = "cash";
+  assert.doesNotMatch(show(ws), label);
+  agreed.values.mode = "finance";
+  o.agreed_quote_id = null;
+  assert.doesNotMatch(show(ws), label);
+  o.status = "sold";
+  o.sale_snapshot = {
+    customer: ws.customers[0],
+    quote: agreed,
+    insurance: null,
+  };
+  assert.match(show(ws), label);
+  o.status = "lost";
+  assert.doesNotMatch(show(ws), label);
+});

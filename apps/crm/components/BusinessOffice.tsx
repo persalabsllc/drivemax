@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { receiptSign } from "../lib/business";
-import { calculateQuote } from "../lib/finance";
+import { calculateQuote, isDriveMaxFinancing } from "../lib/finance";
 import { dayKey, fullMoney, type Workspace } from "../lib/model";
 import { protectionFund } from "../lib/protection-pricing";
 import {
@@ -862,7 +862,8 @@ function LenderSettlement({
     (s) =>
       s.status === "sold" &&
       s.snapshot.quote?.values &&
-      s.snapshot.quote.values.mode !== "cash",
+      s.snapshot.quote.values.mode !== "cash" &&
+      !isDriveMaxFinancing(s.snapshot.quote.values),
   );
   const sale = sales.find((s) => s.id === sid),
     q = sale?.snapshot.quote?.values;

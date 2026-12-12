@@ -127,7 +127,9 @@ export function FIMenuPrint({
         <span>
           Without optional products{" "}
           <b>
-            {fullMoney(finance ? base.payment : base.balance)}
+            {base.installment?.errors.length
+              ? "Unavailable"
+              : fullMoney(finance ? base.payment : base.balance)}
             {finance ? "/mo" : " cash due"}
           </b>
         </span>
@@ -136,7 +138,12 @@ export function FIMenuPrint({
         <p className="fi-print-terms">
           {quote.values.months} months ·{" "}
           {(quote.values.customerPresentation === 2 ||
-            quote.values.showAPR !== false) && <>{quote.values.apr}% APR · </>}
+            quote.values.showAPR !== false) && (
+            <>
+              {quote.values.apr}% {totals.installment ? "contract rate" : "APR"}{" "}
+              ·{" "}
+            </>
+          )}
           First payment in {quote.values.daysToFirstPayment ?? 30} days. The
           same financing terms apply to every option below.
         </p>
@@ -240,7 +247,9 @@ export function FIMenuPrint({
                   <th key={i}>
                     <span>{option.name}</span>
                     <strong>
-                      {fullMoney(finance ? math.payment : math.balance)}
+                      {math.installment?.errors.length
+                        ? "Unavailable"
+                        : fullMoney(finance ? math.payment : math.balance)}
                       <small>{finance ? "/mo" : " cash due"}</small>
                     </strong>
                     <p>
@@ -248,15 +257,18 @@ export function FIMenuPrint({
                       <br />
                       Vehicle total: {fullMoney(math.total)}
                     </p>
-                    <small>
-                      +
-                      {fullMoney(
-                        finance
-                          ? math.payment - base.payment
-                          : math.balance - base.balance,
+                    {!math.installment?.errors.length &&
+                      !base.installment?.errors.length && (
+                        <small>
+                          +
+                          {fullMoney(
+                            finance
+                              ? math.payment - base.payment
+                              : math.balance - base.balance,
+                          )}
+                          {finance ? "/mo" : ""} vs. no products
+                        </small>
                       )}
-                      {finance ? "/mo" : ""} vs. no products
-                    </small>
                   </th>
                 );
               })}

@@ -289,6 +289,15 @@ export async function buildCustomerQuotePdf(
       draw(t.months + " mo.", gridLeft + 3, at, 9, bold);
       if (t.apr !== null)
         draw(t.apr + "% APR", gridLeft + 3, at - 10, 7, regular, muted);
+      if (t.contractRate !== null)
+        draw(
+          t.contractRate + "% rate",
+          gridLeft + 3,
+          at - 10,
+          7,
+          regular,
+          muted,
+        );
       t.payments.forEach((o, col) => {
         const x = gridLeft + first + col * cw;
         if (o.selected)
@@ -302,7 +311,9 @@ export async function buildCustomerQuotePdf(
             borderColor: blue,
           });
         aligned(
-          o.credit > 0 && !o.selected ? "—" : quoteMoney(o.amount),
+          !o.available || (o.credit > 0 && !o.selected)
+            ? "—"
+            : quoteMoney(o.amount),
           x + cw - 5,
           at,
           9,
@@ -315,9 +326,15 @@ export async function buildCustomerQuotePdf(
       line(gridLeft, right, at);
     }
     at -= 13;
-    if (p.options.some((t) => t.payments.some((o) => o.credit > 0))) {
+    if (
+      p.options.some((t) =>
+        t.payments.some((o) => o.credit > 0 || !o.available),
+      )
+    ) {
       for (const l of wrap(
-        "— indicates down payment exceeds the total. These options require no financing.",
+        p.firstDueDate
+          ? "— indicates this option is unavailable for the selected financing terms."
+          : "— indicates down payment exceeds the total. These options require no financing.",
         w,
         8,
       )) {
@@ -326,7 +343,9 @@ export async function buildCustomerQuotePdf(
       }
     }
     draw(
-      "First payment estimated " + p.days + " days after contract.",
+      p.firstDueDate
+        ? "First payment due " + p.firstDueDate + "."
+        : "First payment estimated " + p.days + " days after contract.",
       gridLeft,
       at,
       8,

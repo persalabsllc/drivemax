@@ -6,10 +6,14 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { DeskPaymentOptions } from "../components/DeskPaymentOptions";
 import { PriceQuotePrint } from "../components/PriceQuotePrint";
 import { demoWorkspace } from "../lib/demo";
-import { deskingDraft, selectedDeskingValues } from "../lib/desking";
+import {
+  deskingDraft,
+  selectedDeskingValues,
+  setDeskFinancingSource,
+} from "../lib/desking";
 import { calculateQuote } from "../lib/finance";
 import { customerQuotePresentation } from "../lib/customer-quote";
-import { defaultQuote, type QuoteValues } from "../lib/model";
+import { defaultQuote, quoteSchema, type QuoteValues } from "../lib/model";
 import { buildCustomerQuotePdf, customerQuoteLines } from "../lib/quote-export";
 
 const privateTerms = {
@@ -247,4 +251,91 @@ test("customer presentation shows proposed money separately from overpayment and
   assert.deepEqual(historical.products, []);
   assert.equal(historical.total, 15540.06);
   assert.deepEqual(cash, original);
+});
+
+test("in-house proposals preserve the dated contract figures, rebate, and eligibility across desking and print", () => {
+  const draft = deskingDraft({
+    ...proposal,
+    financingSource: "drive-max",
+    purchaseDate: "2026-04-27",
+    vehicleModelYear: 2019,
+    rebateAmount: 200,
+    rebateSource: "Manufacturer rebate",
+    financeOptions: [
+      { months: 24, apr: 32 },
+      { months: 36, apr: 7.125, lenderFinance: privateTerms },
+      { months: 60, apr: 15 },
+    ],
+  });
+  const agreed = selectedDeskingValues(draft);
+  const parsed = quoteSchema.parse(agreed);
+  const quote = { ...demoWorkspace().quotes[0], values: parsed };
+  const figures = calculateQuote(parsed);
+  const contract = figures.installment?.schedule;
+  assert(contract);
+  assert.deepEqual(figures.installment?.errors, []);
+  assert.equal(parsed.lenderFinance?.lender, "Drive Max Used Cars LLC");
+  assert.equal(parsed.lenderFinance?.lenderFees, 0);
+  const beforeRebate = calculateQuote({ ...parsed, rebateAmount: 0 });
+  assert.equal(
+    Math.round((beforeRebate.balance - figures.balance) * 100),
+    20000,
+  );
+  assert.equal(contract.firstDueDate, "2026-06-11");
+  const controls = renderToStaticMarkup(
+    createElement(DeskPaymentOptions, {
+      draft,
+      total: figures.total,
+      readOnly: false,
+      vehicleModelYear: 2019,
+      onChange: () => {},
+    }),
+  );
+  assert.match(controls, /Drive Max in-house financing/);
+  assert.match(controls, /First payment 2026-06-11/);
+  assert.match(controls, /max="45"/);
+  assert.match(controls, /Review terms/);
+  const switched = selectedDeskingValues(
+    setDeskFinancingSource(agreed, "external"),
+  );
+  assert.equal(switched.lenderFinance, undefined);
+  assert.equal(switched.rebateAmount, undefined);
+  assert.equal(calculateQuote(switched).installment, null);
+  assert.equal(
+    contract.totalSalePrice,
+    Math.round((contract.totalPayments + agreed.downPayment + 200) * 100) / 100,
+  );
+  const presentation = customerQuotePresentation(quote, null);
+  assert.equal(presentation.apr, contract.apr);
+  assert.equal(presentation.payment, contract.regularPayment);
+  assert.equal(presentation.firstDueDate, contract.firstDueDate);
+  assert.equal(
+    presentation.options[1].payments[1].amount,
+    presentation.payment,
+  );
+  assert.equal(presentation.options[0].payments[0].available, false);
+  assert(
+    presentation.priceRows.some(
+      (r) => r.amount === -200 && r.label.includes("Manufacturer rebate"),
+    ),
+  );
+  assert(!quoteSchema.safeParse({ ...agreed, rebateSource: "" }).success);
+  assert(
+    !quoteSchema.safeParse({ ...agreed, purchaseDate: undefined }).success,
+  );
+  assert(!quoteSchema.safeParse({ ...agreed, daysToFirstPayment: 46 }).success);
+  assert(
+    !quoteSchema.safeParse({ ...agreed, vehicleModelYear: undefined }).success,
+  );
+  assert(!quoteSchema.safeParse({ ...agreed, downPayment: 0 }).success);
+  assert(
+    !quoteSchema.safeParse(
+      selectedDeskingValues({ ...draft, selectedOption: 0 }),
+    ).success,
+  );
+  const external = selectedDeskingValues(
+    deskingDraft({ ...proposal, daysToFirstPayment: 365 }),
+  );
+  assert(quoteSchema.safeParse(external).success);
+  assert.equal(calculateQuote(external).installment, null);
 });

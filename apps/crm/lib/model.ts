@@ -117,6 +117,7 @@ import {
 } from "./people";
 import {
   calculateQuote,
+  isDriveMaxFinancing,
   lenderFinanceMath,
   type FinanceValues,
 } from "./finance";
@@ -496,6 +497,11 @@ export const quoteSchema = z
     acv: amount,
     recon: amount,
     mode: z.enum(["cash", "finance"]).optional(),
+    financingSource: z.enum(["external", "drive-max"]).optional(),
+    purchaseDate: date.optional(),
+    vehicleModelYear: z.number().int().min(1900).max(2100).optional(),
+    rebateAmount: amount.multipleOf(0.01).optional(),
+    rebateSource: text.optional(),
     taxMode: z.enum(["auto", "manual"]).optional(),
     taxReason: z.string().max(500).optional(),
     reviewedTaxBasis: z.string().max(100).optional(),
@@ -528,6 +534,59 @@ export const quoteSchema = z
     "The selected F&I package does not match the deal products. Apply the package again.",
   )
   .superRefine((values, ctx) => {
+    if (
+      values.rebateAmount &&
+      (!values.rebateSource?.trim() || values.financingSource !== "drive-max")
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "Enter the source of the buyer-assigned rebate on an in-house deal.",
+      });
+    }
+    if (values.financingSource === "drive-max") {
+      if (values.mode !== "finance") {
+        ctx.addIssue({
+          code: "custom",
+          message: "Choose finance for a Drive Max installment sale.",
+        });
+        return;
+      }
+      const check = calculateQuote(values).installment;
+      for (const message of check?.errors ?? [])
+        ctx.addIssue({ code: "custom", message });
+      const lenderTerms = [
+        values.lenderFinance,
+        ...(values.financeOptions ?? []).map((o) => o.lenderFinance),
+      ];
+      if (
+        lenderTerms.some(
+          (f) =>
+            f &&
+            (f.lender !== "Drive Max Used Cars LLC" ||
+              f.buyRate != null ||
+              f.reserveOverride != null ||
+              f.lenderFees !== 0),
+        )
+      )
+        ctx.addIssue({
+          code: "custom",
+          message: "Remove outside lender terms from this in-house sale.",
+        });
+      if (
+        (values.financeOptions &&
+          (values.apr !==
+            values.financeOptions[values.selectedOption ?? 2]?.apr ||
+            values.months !==
+              values.financeOptions[values.selectedOption ?? 2]?.months)) ||
+        (values.downPayments &&
+          values.downPayment !== values.downPayments[values.selectedDown ?? 0])
+      )
+        ctx.addIssue({
+          code: "custom",
+          message: "The in-house terms must match the selected payment option.",
+        });
+    }
     const hasTerms =
       values.lenderFinance ||
       values.financeOptions?.some((o) => o.lenderFinance);
@@ -1228,7 +1287,8 @@ function baseDemoCommand(
     if (!o || !opportunityOpen(o))
       throw Error("Closed opportunity is read-only");
     Object.assign(o, canonical(p.opportunity, o), { updated_at: stamp });
-    if (o.agreed_quote_id && !jacketQuote(o,s.quotes)) o.agreed_quote_id=null;
+    if (o.agreed_quote_id && !jacketQuote(o, s.quotes))
+      o.agreed_quote_id = null;
     if (p.opportunity.assigned_to !== undefined)
       assign(o, p.opportunity.assigned_to);
     activity(
@@ -1275,18 +1335,31 @@ function baseDemoCommand(
       o.agreed_quote_id = closingQuote?.id ?? null;
       o.paper_exception = closingQuote ? null : p.paper_exception || null;
     }
+    let saleDate = today;
+    if (outcome === "sold" && closingQuote && isDriveMaxFinancing(closingQuote.values)) {
+      if (closingQuote.id !== o.agreed_quote_id)
+        throw Error("Agree to the Drive Max financing proposal before closing the sale.");
+      const date = z.iso.date().safeParse(closingQuote.values.purchaseDate);
+      if (!date.success)
+        throw Error("Set the actual purchase date in desking before closing the sale.");
+      if (date.data > today)
+        throw Error("The in-house sale cannot be closed before its contract purchase date.");
+      saleDate = date.data;
+    }
     o.status = outcome;
     o.closed_at = stamp;
-    o.sold_on = outcome === "sold" ? today : null;
+    o.sold_on = outcome === "sold" ? saleDate : null;
     o.lost_reason = p.type === "close_opportunity" ? p.reason || "" : "";
     o.updated_at = stamp;
     const salesperson = s.staff.find((m) => m.id === o.assigned_to);
     o.sale_snapshot = {
-      salesperson: salesperson ? { id: salesperson.id, name: salesperson.name } : null,
+      salesperson: salesperson
+        ? { id: salesperson.id, name: salesperson.name }
+        : null,
       customer: structuredClone(opportunityCustomer(c, o)),
       insurance: structuredClone(c.insurance ?? null),
       quote: structuredClone(closingQuote),
-      ...(o.paper_exception ? {paper_exception:o.paper_exception}:{}),
+      ...(o.paper_exception ? { paper_exception: o.paper_exception } : {}),
     };
     s.tasks
       .filter(
@@ -1299,7 +1372,7 @@ function baseDemoCommand(
     if (outcome === "sold") {
       const recent = s.visits
         .filter(
-          (v) => v.opportunity_id === o.id && dayKey(v.arrived_at) === today,
+          (v) => v.opportunity_id === o.id && dayKey(v.arrived_at) === saleDate,
         )
         .sort((a, b) => b.arrived_at.localeCompare(a.arrived_at))[0];
       s.visits
@@ -1313,14 +1386,14 @@ function baseDemoCommand(
         task(
           c.id,
           d + "-day sold follow-up · " + o.title,
-          addDays(today, d),
+          addDays(saleDate, d),
           "sold_followup",
           o.id,
         );
       task(
         c.id,
         "Purchase anniversary · " + o.title,
-        nextAnniversary(today, addDays(today, 1)),
+        nextAnniversary(saleDate, addDays(saleDate, 1)),
         "anniversary",
         o.id,
       );

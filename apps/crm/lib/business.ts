@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { Workspace } from "./model";
 import type { Sale } from "./operations";
 import { saleMath } from "./operations";
-import { calculateQuote } from "./finance";
+import { calculateQuote, isDriveMaxFinancing } from "./finance";
 
 const money = z
   .number()
@@ -163,7 +163,7 @@ export function suggestedMoneyPlan(
   const calc = calculateQuote(q);
   return {
     ...base,
-    expected_lender: q.mode === "cash" ? 0 : Math.max(0, calc.balance),
+    expected_lender: q.mode === "cash" || isDriveMaxFinancing(q) ? 0 : Math.max(0, calc.balance),
     expected_customer: Math.max(
       0,
       q.mode === "cash" ? calc.total : q.downPayment,
@@ -209,6 +209,7 @@ export function receivableRows(ws: Workspace, today: string) {
         : 0;
       return {
         sale,
+        holdsInstallment: !!sale.snapshot?.quote && isDriveMaxFinancing(sale.snapshot.quote.values),
         plan,
         entries,
         lenderReceived,

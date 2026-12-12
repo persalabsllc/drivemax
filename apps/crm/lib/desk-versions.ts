@@ -40,9 +40,16 @@ export function changedDeskFigures(
 ): Comparison[] {
   const before = calculateQuote(previous);
   const after = calculateQuote(next);
-  const method = (v: QuoteValues) => (v.mode === "cash" ? "Cash" : "Finance");
+  const method = (v: QuoteValues) =>
+    v.mode === "cash"
+      ? "Cash"
+      : v.financingSource === "drive-max"
+        ? "Drive Max financing"
+        : "Finance";
   const terms = (v: QuoteValues) =>
-    v.mode === "cash" ? "Cash" : `${v.months} mo · ${v.apr}% APR`;
+    v.mode === "cash"
+      ? "Cash"
+      : `${v.months} mo · ${calculateQuote(v).disclosedApr}% APR`;
   const payment = (v: QuoteValues, amount: number) =>
     v.mode === "cash" ? "—" : fullMoney(amount);
   const rows: [string, string, string][] = [

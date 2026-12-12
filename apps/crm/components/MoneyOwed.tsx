@@ -9,6 +9,7 @@ import {
   type Customer,
   type Workspace,
 } from "../lib/model";
+import { assignedRebate, calculateQuote, isDriveMaxFinancing } from "../lib/finance";
 import { csvText } from "../lib/operations";
 import {
   businessCommands,
@@ -222,7 +223,7 @@ export function MoneyOwed({
                 <td>
                   {r.plan?.lender || r.stage?.lender || "—"}
                   <small>
-                    {r.stage ? fundingStages[r.stage.funding] : "Not started"}
+                    {r.holdsInstallment ? "Drive Max holds installment contract" : r.stage ? fundingStages[r.stage.funding] : "Not started"}
                     {r.stage?.stipulations ? ` · ${r.stage.stipulations}` : ""}
                   </small>
                 </td>
@@ -311,6 +312,8 @@ function MoneyDetail({
   error: string;
 }) {
   const base = row.plan ?? suggestedMoneyPlan(row.sale, ws);
+  const q = row.sale.snapshot?.quote?.values;
+  const inHouse = q && isDriveMaxFinancing(q) ? q : null;
   const [lender, setLender] = useState(base.expected_lender?.toString() ?? ""),
     [customer, setCustomer] = useState(
       base.expected_customer?.toString() ?? "",
@@ -364,7 +367,14 @@ function MoneyDetail({
           history.
         </p>
       )}
-      {!row.plan && (
+      {inHouse && (
+        <p className="business-notice">
+          Drive Max holds the buyer’s installment contract for {fullMoney(calculateQuote(inHouse).balance)} in original principal.
+          The suggested customer funds at closing are {fullMoney(inHouse.downPayment)} in cash down.
+          {assignedRebate(inHouse) > 0 && ` The buyer assigned a separate ${fullMoney(assignedRebate(inHouse))} rebate from ${inHouse.rebateSource}.`}
+        </p>
+      )}
+      {!row.plan && !inHouse && (
         <p className="business-notice">
           Review the suggestions against the signed deal and lender funding
           notice. Confirm lender discounts or other adjustments here; these

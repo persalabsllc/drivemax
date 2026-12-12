@@ -1,10 +1,12 @@
 import { useState } from "react";
 import { Check, SlidersHorizontal } from "lucide-react";
-import { financePayment } from "../lib/finance";
+import { deskPayment, isDriveMaxFinancing } from "../lib/finance";
+import { setDeskFinancingSource } from "../lib/desking";
 import { fullMoney, type QuoteValues } from "../lib/model";
 
 type Props = {
   draft: QuoteValues;
+  vehicleModelYear?: number;
   total: number;
   readOnly: boolean;
   onChange: (draft: QuoteValues) => void;
@@ -12,6 +14,7 @@ type Props = {
 
 export function DeskPaymentOptions({
   draft,
+  vehicleModelYear,
   total,
   readOnly,
   onChange,
@@ -21,6 +24,32 @@ export function DeskPaymentOptions({
   const downs = draft.downPayments!;
   const row = draft.selectedOption ?? 2;
   const column = draft.selectedDown ?? 0;
+  const inHouse = isDriveMaxFinancing(draft);
+  const scheduleValues = {
+    ...draft,
+    vehicleModelYear: readOnly ? draft.vehicleModelYear : vehicleModelYear,
+  };
+  const selected = deskPayment(
+    { ...scheduleValues, ...terms[row], downPayment: downs[column] },
+    total - downs[column],
+  );
+  const firstPaymentField = (
+    <label>
+      Days to first payment
+      <input
+        type="number"
+        min={30}
+        max={inHouse ? 45 : 365}
+        step={1}
+        required
+        readOnly={readOnly}
+        value={draft.daysToFirstPayment}
+        onChange={(e) =>
+          onChange({ ...draft, daysToFirstPayment: Number(e.target.value) })
+        }
+      />
+    </label>
+  );
 
   function updateTerm(index: number, patch: { apr?: number; months?: number }) {
     onChange({
@@ -52,6 +81,66 @@ export function DeskPaymentOptions({
               : "Adjust terms & down payments"}
         </button>
       </header>
+      <div className="pencil-adjust">
+        <div className="pencil-adjust-row">
+          <label>
+            Financing source
+            <select
+              aria-label="Financing source"
+              disabled={readOnly}
+              value={inHouse ? "drive-max" : "external"}
+              onChange={(e) =>
+                onChange(
+                  setDeskFinancingSource(
+                    draft,
+                    e.target.value === "drive-max" ? "drive-max" : "external",
+                    vehicleModelYear,
+                  ),
+                )
+              }
+            >
+              <option value="external">Outside lender</option>
+              <option value="drive-max">Drive Max in-house financing</option>
+            </select>
+          </label>
+          {inHouse && (
+            <>
+              <label>
+                Purchase date
+                <input
+                  type="date"
+                  required
+                  readOnly={readOnly}
+                  value={draft.purchaseDate ?? ""}
+                  onChange={(e) =>
+                    onChange({
+                      ...draft,
+                      purchaseDate: e.target.value || undefined,
+                    })
+                  }
+                />
+              </label>
+              {firstPaymentField}
+            </>
+          )}
+        </div>
+        {inHouse && selected.installment && (
+          <>
+            {selected.installment.schedule && (
+              <p>
+                First payment {selected.installment.schedule.firstDueDate} · NC
+                maximum rate {selected.installment.schedule.maxRate}% for the
+                selected option.
+              </p>
+            )}
+            {selected.installment.errors.length > 0 && (
+              <div className="form-error" role="status">
+                {selected.installment.errors.join(" ")}
+              </div>
+            )}
+          </>
+        )}
+      </div>
       {adjusting && (
         <div className="pencil-adjust">
           {terms.map((term, i) => (
@@ -72,7 +161,7 @@ export function DeskPaymentOptions({
                 />
               </label>
               <label>
-                Term {i + 1} APR
+                Term {i + 1} {inHouse ? "contract rate (%)" : "APR"}
                 <input
                   type="number"
                   min={0}
@@ -108,31 +197,16 @@ export function DeskPaymentOptions({
               </label>
             </div>
           ))}
-          <label>
-            Days to first payment
-            <input
-              type="number"
-              min={30}
-              max={365}
-              step={1}
-              required
-              readOnly={readOnly}
-              value={draft.daysToFirstPayment}
-              onChange={(e) =>
-                onChange({
-                  ...draft,
-                  daysToFirstPayment: Number(e.target.value),
-                })
-              }
-            />
-          </label>
+          {!inHouse && firstPaymentField}
         </div>
       )}
       <table className="pencil-matrix">
         <caption>Estimated monthly payment by cash down</caption>
         <thead>
           <tr>
-            <th scope="col">Term / APR</th>
+            <th scope="col">
+              {inHouse ? "Term / contract rate" : "Term / APR"}
+            </th>
             {downs.map((down, i) => (
               <th scope="col" key={i}>
                 {fullMoney(down)}
@@ -145,15 +219,19 @@ export function DeskPaymentOptions({
             <tr key={i}>
               <th scope="row">
                 <strong>{term.months} mo</strong>
-                <small>{term.apr}% APR</small>
+                <small>
+                  {term.apr}% {inHouse ? "rate" : "APR"}
+                </small>
               </th>
               {downs.map((down, j) => {
-                const { payment } = financePayment(
+                const result = deskPayment(
+                  { ...scheduleValues, ...term, downPayment: down },
                   total - down,
-                  term.apr,
-                  term.months,
-                  draft.daysToFirstPayment,
                 );
+                const unavailable = !!result.installment?.errors.length;
+                const paymentLabel = unavailable
+                  ? "Review terms"
+                  : fullMoney(result.payment);
                 const selected = row === i && column === j;
                 return (
                   <td key={j}>
@@ -161,7 +239,7 @@ export function DeskPaymentOptions({
                       type="button"
                       aria-pressed={selected}
                       disabled={readOnly}
-                      aria-label={`${term.months} months at ${term.apr}% with ${fullMoney(down)} down: ${fullMoney(payment) + " monthly"}`}
+                      aria-label={`${term.months} months at ${term.apr}% with ${fullMoney(down)} down: ${paymentLabel}`}
                       onClick={() =>
                         onChange({
                           ...draft,
@@ -171,7 +249,7 @@ export function DeskPaymentOptions({
                       }
                     >
                       {selected && <Check size={12} aria-hidden="true" />}
-                      {fullMoney(payment)}
+                      {paymentLabel}
                     </button>
                   </td>
                 );

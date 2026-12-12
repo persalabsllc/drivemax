@@ -153,13 +153,16 @@ export function CustomerQuoteSheet({
                     <th scope="row">
                       {t.months} mo.
                       {t.apr !== null && <small>{t.apr}% APR</small>}
+                      {t.contractRate !== null && (
+                        <small>{t.contractRate}% rate</small>
+                      )}
                     </th>
                     {t.payments.map((opt, j) => (
                       <td
                         key={j}
                         className={opt.selected ? "cq-choice" : undefined}
                       >
-                        {opt.credit > 0 && !opt.selected
+                        {!opt.available || (opt.credit > 0 && !opt.selected)
                           ? "—"
                           : quoteMoney(opt.amount)}
                         {opt.selected && <small>Selected</small>}
@@ -170,14 +173,19 @@ export function CustomerQuoteSheet({
               </tbody>
             </table>
             {p.options.some((t) =>
-              t.payments.some((opt) => opt.credit > 0),
+              t.payments.some((opt) => opt.credit > 0 || !opt.available),
             ) && (
               <p>
-                — indicates down payment exceeds the total. These options
-                require no financing.
+                {p.firstDueDate
+                  ? "— indicates this option is unavailable for the selected financing terms."
+                  : "— indicates down payment exceeds the total. These options require no financing."}
               </p>
             )}
-            <p>First payment estimated {p.days} days after contract.</p>
+            <p>
+              {p.firstDueDate
+                ? `First payment due ${p.firstDueDate}.`
+                : `First payment estimated ${p.days} days after contract.`}
+            </p>
           </section>
         )}
       </div>

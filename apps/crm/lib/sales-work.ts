@@ -1,5 +1,6 @@
 import { connectedCall, textCommand } from "./contact-outcomes";
 import { jacketQuote } from "./deal-jacket";
+import { isDriveMaxFinancing } from "./finance";
 import { fundingStages, type BuyerPreference, type InventoryPrep } from "./sales-work-schema";
 export * from "./sales-work-schema";
 import {
@@ -227,6 +228,7 @@ export function workToday(
     const owner = p?.funding_owner_id ?? o.assigned_to ?? null;
     if (!allowed(owner)) continue;
     const quote = o.sale_snapshot?.quote;
+    if (quote && isDriveMaxFinancing(quote.values)) continue;
     const missing =
       quote &&
       quote.values.mode !== "cash" &&

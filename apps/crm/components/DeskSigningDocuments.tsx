@@ -14,6 +14,7 @@ import {
 } from "../lib/model";
 import { canDesk } from "../lib/permissions";
 import { protectionPlans, selectedProtectionProducts } from "../lib/protection";
+import { RetailInstallmentSigning } from "./RetailInstallmentSigning";
 import { FIMenuPrint } from "./FIMenuPrint";
 import { PrintDocument } from "./PrintDocument";
 import { ProtectionFromQuote } from "./ProtectionWorkspace";
@@ -89,6 +90,14 @@ export function DeskSigningDocuments({
         onClose={onClose}
       >
         <div className="modal-form protection-product-summary">
+          <RetailInstallmentSigning
+            key={opportunity.id + ":" + (quote?.id ?? "")}
+            opportunity={opportunity}
+            customer={customer}
+            quote={quote}
+            representative={ws.member.name}
+            demo={demo}
+          />
           {open && !quote ? (
             <p role="status">
               Select an agreed proposal for this vehicle and trade to prepare

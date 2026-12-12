@@ -1,5 +1,5 @@
 import type { Customer, PrintableQuote } from "./model";
-import { calculateQuote, financePayment } from "./finance";
+import { assignedRebate, calculateQuote, deskPayment } from "./finance";
 import { productsTotal } from "./operations";
 import { fiCoverage, fiProductName } from "./fi-menu";
 import { deskingPaymentOptions } from "./desking";
@@ -39,6 +39,11 @@ export function customerQuotePresentation(
   );
   if (v.otherTaxes)
     priceRows.push({ label: "Other taxes", amount: v.otherTaxes });
+  if (assignedRebate(v))
+    priceRows.push({
+      label: "Buyer-assigned rebate · " + v.rebateSource,
+      amount: -assignedRebate(v),
+    });
   const trade = q.trade_snapshot;
   const hasTrade = Boolean(trade || v.tradeAllowance || v.payoff);
   if (hasTrade)
@@ -53,18 +58,25 @@ export function customerQuotePresentation(
   const options = finance
     ? terms.map((t, i) => ({
         months: t.months,
-        apr: showApr ? t.apr : null,
-        payments: downs.map((down, j) => ({
-          amount: financePayment(math.total - down, t.apr, t.months, days)
-            .payment,
-          credit: Math.max(0, Math.round((down - math.total) * 100) / 100),
-          selected:
-            i === (v.selectedOption ?? 2) &&
-            j === (v.selectedDown ?? 0) &&
-            t.months === v.months &&
-            t.apr === v.apr &&
-            down === v.downPayment,
-        })),
+        apr: showApr && !math.installment ? t.apr : null,
+        contractRate: math.installment ? t.apr : null,
+        payments: downs.map((down, j) => {
+          const result = deskPayment(
+            { ...v, ...t, downPayment: down },
+            math.total - down,
+          );
+          return {
+            amount: result.payment,
+            available: !result.installment?.errors.length,
+            credit: Math.max(0, Math.round((down - math.total) * 100) / 100),
+            selected:
+              i === (v.selectedOption ?? 2) &&
+              j === (v.selectedDown ?? 0) &&
+              t.months === v.months &&
+              t.apr === v.apr &&
+              down === v.downPayment,
+          };
+        }),
       }))
     : [];
   const products = itemize
@@ -120,7 +132,8 @@ export function customerQuotePresentation(
     payment: finance ? math.payment : null,
     days,
     months: v.months,
-    apr: showApr ? v.apr : null,
+    apr: showApr ? math.disclosedApr : null,
+    firstDueDate: math.installment?.schedule?.firstDueDate,
     options,
     downs: finance ? downs : [],
     disclosure: finance
@@ -170,7 +183,7 @@ export function customerQuoteLines(
         "Financing",
         p.months + " months" + (p.apr !== null ? " at " + p.apr + "% APR" : ""),
       ],
-      ["First payment", p.days + " days after contract"],
+      ["First payment", p.firstDueDate ?? p.days + " days after contract"],
     );
   return rows;
 }

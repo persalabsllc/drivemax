@@ -25,6 +25,7 @@ import {
   deskingDefaults,
   deskingDraft,
   selectedDeskingValues,
+  setDeskFinancingSource,
 } from "../lib/desking";
 import {
   type Customer,
@@ -50,7 +51,7 @@ import {
   reviewedTax,
   taxBasis,
 } from "../lib/deal-jacket";
-import { highwayUseTax } from "../lib/finance";
+import { highwayUseTax, isDriveMaxFinancing } from "../lib/finance";
 import { type InventoryVehicle, vehicleName } from "../lib/vehicles";
 import { VehicleFacts } from "./VehicleFields";
 import { DeskingProfit } from "./DeskingProfit";
@@ -250,10 +251,19 @@ export function Desking({
       ? latest.values
       : {
           ...selectedDeskingValues(draft),
+          ...(isDriveMaxFinancing(draft)
+            ? { vehicleModelYear: vehicle?.year ?? undefined }
+            : {}),
           customerPresentation: 2,
           showAPR: true,
         };
   const totals = quoteMath(values);
+  const installment = totals.installment;
+  const paymentDisplay = installment?.errors.length
+    ? "Review terms"
+    : fullMoney(
+        draft.mode === "cash" ? Math.max(0, totals.balance) : totals.payment,
+      );
   const currentQuote: PrintableQuote =
     readOnly && latest
       ? latest
@@ -765,12 +775,8 @@ export function Desking({
               {draft.mode === "cash" ? "Cash due" : "Selected payment"}
             </span>
             <strong>
-              {fullMoney(
-                draft.mode === "cash"
-                  ? Math.max(0, totals.balance)
-                  : totals.payment,
-              )}
-              {draft.mode !== "cash" && "/mo"}
+              {paymentDisplay}
+              {draft.mode !== "cash" && !installment?.errors.length && "/mo"}
             </strong>
             <ChevronDown size={15} aria-hidden="true" />
           </button>
@@ -827,7 +833,19 @@ export function Desking({
                             key={mode}
                             aria-pressed={draft.mode === mode}
                             disabled={readOnly}
-                            onClick={() => setDraft({ ...draft, mode })}
+                            onClick={() =>
+                              setDraft(
+                                mode === "cash" && isDriveMaxFinancing(draft)
+                                  ? {
+                                      ...setDeskFinancingSource(
+                                        draft,
+                                        "external",
+                                      ),
+                                      mode,
+                                    }
+                                  : { ...draft, mode },
+                              )
+                            }
                           >
                             {mode === "cash" ? "Cash" : "Finance"}
                           </button>
@@ -865,6 +883,31 @@ export function Desking({
                       </label>
                       {field("tradeAllowance", "Trade allowance")}
                       {field("payoff", "Trade payoff")}
+                      {isDriveMaxFinancing(draft) && (
+                        <>
+                          {field(
+                            "rebateAmount",
+                            "Buyer-assigned third-party rebate",
+                          )}
+                          {!!draft.rebateAmount && (
+                            <label>
+                              Rebate source
+                              <input
+                                required
+                                readOnly={readOnly}
+                                maxLength={250}
+                                value={draft.rebateSource ?? ""}
+                                onChange={(e) =>
+                                  setDraft({
+                                    ...draft,
+                                    rebateSource: e.target.value,
+                                  })
+                                }
+                              />
+                            </label>
+                          )}
+                        </>
+                      )}
                     </div>
                     <details
                       ref={feesRef}
@@ -1003,6 +1046,7 @@ export function Desking({
                   {draft.mode === "finance" && (
                     <DeskPaymentOptions
                       draft={draft}
+                      vehicleModelYear={vehicle?.year ?? undefined}
                       total={totals.total}
                       readOnly={readOnly}
                       onChange={setDraft}
@@ -1185,16 +1229,17 @@ export function Desking({
                         <small>Internal</small>
                       </summary>
                       <div className="pencil-disclosed">
-                        {draft.mode === "finance" && (
-                          <button
-                            type="button"
-                            className="btn small"
-                            onClick={() => setLenderOpen(true)}
-                          >
-                            <Landmark size={14} />
-                            Lender details
-                          </button>
-                        )}
+                        {draft.mode === "finance" &&
+                          !isDriveMaxFinancing(draft) && (
+                            <button
+                              type="button"
+                              className="btn small"
+                              onClick={() => setLenderOpen(true)}
+                            >
+                              <Landmark size={14} />
+                              Lender details
+                            </button>
+                          )}
                         <div className="form-grid">
                           {field("acv", "ACV · internal")}
                           {field("recon", "Trade recon · internal")}
@@ -1232,21 +1277,53 @@ export function Desking({
                     {draft.mode === "cash" ? "Cash due" : "Selected payment"}
                   </h3>
                   <strong>
-                    {fullMoney(
-                      draft.mode === "cash"
-                        ? Math.max(0, totals.balance)
-                        : totals.payment,
+                    {paymentDisplay}
+                    {draft.mode !== "cash" && !installment?.errors.length && (
+                      <small>/mo</small>
                     )}
-                    {draft.mode !== "cash" && <small>/mo</small>}
                   </strong>
                   <p>
                     {draft.mode === "cash"
                       ? "Cash purchase"
-                      : `${values.months} months · ${values.apr}% APR · ${values.daysToFirstPayment ?? 30} days to first payment`}
+                      : installment
+                        ? `Drive Max financing · ${values.months} months at ${values.apr}% contract rate`
+                        : `${values.months} months · ${values.apr}% APR · ${values.daysToFirstPayment ?? 30} days to first payment`}
                   </p>
                 </header>
                 <div className="pencil-result-body">
                   <dl className="pencil-metrics">
+                    {isDriveMaxFinancing(values) && !!values.rebateAmount && (
+                      <div>
+                        <dt>Buyer-assigned rebate · {values.rebateSource}</dt>
+                        <dd>{fullMoney(-values.rebateAmount)}</dd>
+                      </div>
+                    )}
+                    {installment?.schedule && !installment.errors.length && (
+                      <>
+                        <div>
+                          <dt>Disclosed APR</dt>
+                          <dd>{installment.schedule.apr}%</dd>
+                        </div>
+                        <div>
+                          <dt>First payment due</dt>
+                          <dd>{installment.schedule.firstDueDate}</dd>
+                        </div>
+                        <div>
+                          <dt>
+                            Final payment · {installment.schedule.finalDueDate}
+                          </dt>
+                          <dd>
+                            {fullMoney(installment.schedule.finalPayment)}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>Finance charge</dt>
+                          <dd>
+                            {fullMoney(installment.schedule.financeCharge)}
+                          </dd>
+                        </div>
+                      </>
+                    )}
                     <div>
                       <dt>Out-the-door after trade/payoff</dt>
                       <dd>{fullMoney(totals.total)}</dd>

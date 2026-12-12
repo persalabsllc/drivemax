@@ -102,6 +102,14 @@ export function FIMenu({
   async function save(choice: FIChoice | null) {
     const checked = checkedMenu();
     if (!checked) return;
+    if (choice !== null) {
+      const problem = quoteMath(fiOptionValues(quote.values, checked, choice))
+        .installment?.errors[0];
+      if (problem) {
+        setError(problem);
+        return;
+      }
+    }
     const result = await onSave(checked, choice);
     if (result.ok) onClose();
     else
@@ -125,12 +133,14 @@ export function FIMenu({
           <div>
             <span className="eyebrow">WITHOUT OPTIONAL PRODUCTS</span>
             <strong>
-              {fullMoney(finance ? base.payment : base.balance)}
+              {base.installment?.errors.length
+                ? "Unavailable"
+                : fullMoney(finance ? base.payment : base.balance)}
               {finance ? " / month" : " cash due"}
             </strong>
             <small>
               {finance
-                ? `${quote.values.months} months · ${quote.values.apr}% APR · ${fullMoney(quote.values.downPayment)} down`
+                ? `${quote.values.months} months · ${quote.values.apr}% ${base.installment ? "contract rate" : "APR"} · ${fullMoney(quote.values.downPayment)} down`
                 : `Vehicle total ${fullMoney(base.total)} · ${fullMoney(quote.values.downPayment)} paid`}
             </small>
           </div>
@@ -230,22 +240,30 @@ export function FIMenu({
                 </div>
                 <div className="fi-package-price">
                   <strong>
-                    {fullMoney(finance ? math.payment : math.balance)}
+                    {math.installment?.errors.length
+                      ? "Unavailable"
+                      : fullMoney(finance ? math.payment : math.balance)}
                   </strong>
                   <span>
                     {finance
                       ? "per month with coverage"
                       : "remaining cash balance"}
                   </span>
-                  <small>
-                    +
-                    {fullMoney(
-                      finance
-                        ? math.payment - base.payment
-                        : math.balance - base.balance,
+                  {!!math.installment?.errors.length && (
+                    <small>{math.installment.errors[0]}</small>
+                  )}
+                  {!math.installment?.errors.length &&
+                    !base.installment?.errors.length && (
+                      <small>
+                        +
+                        {fullMoney(
+                          finance
+                            ? math.payment - base.payment
+                            : math.balance - base.balance,
+                        )}
+                        {finance ? "/mo" : ""} vs. no products
+                      </small>
                     )}
-                    {finance ? "/mo" : ""} vs. no products
-                  </small>
                 </div>
                 <div className="fi-package-products">
                   {menu.products.map((product) => (
@@ -296,7 +314,11 @@ export function FIMenu({
                 {!readOnly && (
                   <button
                     className="btn primary"
-                    disabled={busy || !menu.products.length}
+                    disabled={
+                      busy ||
+                      !menu.products.length ||
+                      !!math.installment?.errors.length
+                    }
                     onClick={() => save(index)}
                   >
                     <Check size={14} />

@@ -122,7 +122,7 @@ export function SigningProposalButton({
                     <dt>Payment</dt>
                     <dd>
                       {fullMoney(figures.payment)}/mo · {proposal.values.months}{" "}
-                      mo · {proposal.values.apr}% APR
+                      mo · {figures.disclosedApr}% APR
                     </dd>
                   </div>
                 )}

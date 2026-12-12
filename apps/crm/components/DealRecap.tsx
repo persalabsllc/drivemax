@@ -6,6 +6,7 @@ import {
   recapQuoteMatchesStock,
 } from "../lib/recap-date-sources";
 import { vehicleName } from "../lib/vehicles";
+import { assignedRebate, isDriveMaxFinancing } from "../lib/finance";
 import { Printer, Plus, Trash2 } from "lucide-react";
 import { commissionCategory, commissionTerms } from "./commission-terms";
 import { type Workspace, fullMoney, canManage, quoteMath } from "../lib/model";
@@ -224,9 +225,12 @@ export function RecapDocument({ ws, sale }: { ws: Workspace; sale: Sale }) {
                 v ? (totals?.tax ?? 0) + (v.otherTaxes ?? 0) : null,
               ],
               ["Title / registration", v?.titleFee],
-              ["Total deal", totals?.total],
-              ["Down payment", v?.downPayment],
-              ["Amount financed / balance", totals?.balance],
+              ...(v && totals && assignedRebate(v) > 0 ? [
+                ["Total before rebate", totals.total + assignedRebate(v)],
+                ["Less rebate from " + v.rebateSource, -assignedRebate(v)],
+              ] as [string, number][] : [["Total deal", totals?.total] as [string, number | undefined]]),
+              ["Cash down payment", v?.downPayment],
+              [v && isDriveMaxFinancing(v) ? "Buyer installment receivable (principal)" : "Amount financed / balance", totals?.balance],
             ]}
           />
         </section>

@@ -170,6 +170,7 @@ export function clearFISelection(values: FinanceValues): FinanceValues {
 }
 export function fiPresentationKey(values: FinanceValues) {
   const menu = values.fiMenu;
+  const { installment, ...quote } = calculateQuote(values);
   return JSON.stringify({
     figures: [
       values.mode ?? "finance",
@@ -184,7 +185,16 @@ export function fiPresentationKey(values: FinanceValues) {
       values.apr,
       values.months,
       values.daysToFirstPayment ?? 30,
-      calculateQuote(values),
+      quote,
+      ...(installment
+        ? [
+            values.financingSource,
+            values.purchaseDate,
+            values.vehicleModelYear,
+            values.rebateAmount,
+            values.rebateSource,
+          ]
+        : []),
     ],
     products: (values.products ?? []).map(customerFIProduct),
     menu: menu && {

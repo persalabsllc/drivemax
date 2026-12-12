@@ -1,3 +1,4 @@
+import { calculateRetailInstallment } from "./retail-installment-math";
 import type { FIProduct } from "./operations";
 import type { FIMenu } from "./fi-menu";
 export type LenderFinance = {
@@ -28,6 +29,11 @@ export type FinanceValues = {
   acv: number;
   recon: number;
   mode?: "cash" | "finance";
+  financingSource?: "external" | "drive-max";
+  purchaseDate?: string;
+  vehicleModelYear?: number;
+  rebateAmount?: number;
+  rebateSource?: string;
   taxMode?: "auto" | "manual";
   taxReason?: string;
   reviewedTaxBasis?: string;
@@ -70,6 +76,52 @@ export function financePayment(
         : adjusted / Math.max(1, months);
   return { payment: cents(payment), firstPeriodInterest, extraDays };
 }
+export function isDriveMaxFinancing(v: FinanceValues) {
+  return v.mode === "finance" && v.financingSource === "drive-max";
+}
+
+export function assignedRebate(v: FinanceValues) {
+  return isDriveMaxFinancing(v) ? (v.rebateAmount ?? 0) : 0;
+}
+
+// The selected pencil, alternate payment cells and final contract use the same dated schedule.
+export function deskPayment(v: FinanceValues, principal: number) {
+  const days = v.daysToFirstPayment ?? 30;
+  if (!isDriveMaxFinancing(v)) {
+    return {
+      ...financePayment(principal, v.apr, v.months, days),
+      disclosedApr: v.apr,
+      installment: null,
+    };
+  }
+  const installment = calculateRetailInstallment({
+    amountFinanced: cents(principal),
+    contractRate: v.apr,
+    months: v.months,
+    purchaseDate: v.purchaseDate ?? "",
+    daysToFirstPayment: days,
+    modelYear: v.vehicleModelYear ?? 0,
+    disclosedDownPayment: cents(
+      v.downPayment +
+        assignedRebate(v) +
+        Math.max(0, v.tradeAllowance - v.payoff),
+    ),
+  });
+  const schedule = installment.schedule;
+  return {
+    installment,
+    disclosedApr: schedule?.apr ?? null,
+    payment: schedule
+      ? schedule.regularCount
+        ? schedule.regularPayment
+        : schedule.finalPayment
+      : 0,
+    firstPeriodInterest: cents(
+      (Math.max(0, principal) * (v.apr / 100) * Math.max(0, days - 30)) / 365,
+    ),
+    extraDays: Math.max(0, days - 30),
+  };
+}
 export function calculateQuote(v: FinanceValues) {
   const tax = v.taxMode === "auto" ? highwayUseTax(v) : v.tax;
   const total = cents(
@@ -83,15 +135,11 @@ export function calculateQuote(v: FinanceValues) {
       tax +
       v.titleFee -
       v.tradeAllowance +
-      v.payoff,
+      v.payoff -
+      assignedRebate(v),
   );
   const balance = cents(total - v.downPayment);
-  const payment = financePayment(
-    balance,
-    v.apr,
-    v.months,
-    v.daysToFirstPayment ?? 30,
-  );
+  const payment = deskPayment(v, balance);
   return {
     total,
     balance,
@@ -109,6 +157,11 @@ export const emptyLenderFinance: LenderFinance = {
   payoutPercent: 100,
   reserveOverride: null,
   lenderFees: 0,
+};
+
+export const driveMaxLenderFinance: LenderFinance = {
+  ...emptyLenderFinance,
+  lender: "Drive Max Used Cars LLC",
 };
 
 // Estimate using the same rounded payments and odd-days convention as desking.

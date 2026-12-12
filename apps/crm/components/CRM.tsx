@@ -2143,7 +2143,7 @@ function PrintSheet({
               ? "Cash transaction. Financing example only:"
               : "Illustrative payment:"}{" "}
             {fullMoney(quoteMath(q.values).payment)} / month · {q.values.months}{" "}
-            months · {q.values.showAPR !== false && <>{q.values.apr}% APR · </>}
+            months · {q.values.showAPR !== false && <>{quoteMath(q.values).disclosedApr}% APR · </>}
             {q.values.daysToFirstPayment ?? 30} days to first payment. Subject
             to lender terms.
           </p>

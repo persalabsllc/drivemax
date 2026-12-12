@@ -19,6 +19,7 @@ import {
 } from "../lib/model";
 import {
   documentContext,
+  agreedSettlementField,
   fieldKey,
   formValues,
   soldPackForms,
@@ -80,12 +81,14 @@ function template(f: FormTemplate) {
 function PdfPage({
   form,
   values,
+  context,
   onField,
   section,
   pageIndex,
 }: {
   form: FormTemplate;
   values: PaperValues;
+  context: PaperValues;
   onField: (f: FormField, v: string | boolean) => void;
   section: number;
   pageIndex: number;
@@ -159,6 +162,7 @@ function PdfPage({
                   height: `${(f.height / page.height) * 100}%`,
                   fontSize: `${(Math.min(f.fontSize, Math.max(5, f.height - 3)) / page.width) * 100}cqw`,
                 };
+                const readOnly = agreedSettlementField(form, f, context);
                 const label = `${form.title}: ${f.label}`;
                 return f.type === "checkbox" ? (
                   <input
@@ -184,10 +188,11 @@ function PdfPage({
                   <input
                     key={fieldKey(f)}
                     type="text"
+                    readOnly={readOnly}
                     style={style}
                     value={String(values[fieldKey(f)] ?? "")}
                     aria-label={label}
-                    title={f.label}
+                    title={readOnly ? "From agreed in-house proposal" : f.label}
                     maxLength={500}
                     onChange={(e) => onField(f, e.target.value)}
                   />
@@ -1260,6 +1265,7 @@ export function SoldPack({
               key={form.id + ":" + pageIndex}
               form={form}
               values={values}
+              context={context}
               onField={fieldChange}
               section={section}
               pageIndex={pageIndex}

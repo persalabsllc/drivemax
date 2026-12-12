@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { PDFDocument } from "pdf-lib";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { ProtectionIssue } from "../components/ProtectionIssue";
 import {
   newProtectionQuoteItem,
   protectionQuoteCoverage,
@@ -53,6 +56,41 @@ const items: ProtectionQuoteItem[] = [
   { ...newProtectionQuoteItem(randomUUID(), "appearance"), price: "599" },
   { ...newProtectionQuoteItem(randomUUID(), "key_replacement"), price: "299" },
 ];
+test("a standalone quote starts with all plans available and no coverage selected for preview or issue", () => {
+  const html = renderToStaticMarkup(
+    createElement(ProtectionIssue, {
+      ws: demoWorkspace(now),
+      demo: true,
+      busy: false,
+      run: async () => ({ ok: true }),
+      onClose: () => {},
+      onIssued: () => {},
+    }),
+  ).replaceAll("&amp;", "&");
+  const picker = html.match(/Product to add\s*<select>(.*?)<\/select>/s)?.[1];
+  assert.ok(picker, "The initial form should have an enabled product picker");
+  assert.ok(
+    picker.includes('<option value="" selected="">Choose a product</option>'),
+  );
+  for (const [id, name] of Object.entries(protectionPlans)) {
+    assert.ok(picker.includes(`<option value="${id}">${name}</option>`), name);
+  }
+  assert.doesNotMatch(html, /aria-label="Remove product \d+"/);
+
+  const disabledButtons = Array.from(
+    html.matchAll(/<button\b[^>]*\bdisabled=""[^>]*>(.*?)<\/button>/gs),
+    ([, contents]) => contents.replace(/<[^>]+>/g, "").trim(),
+  );
+  for (const label of [
+    "Add product",
+    "Preview / print quote",
+    "Preview contract",
+    "Issue & print",
+  ]) {
+    assert.ok(disabledButtons.includes(label), `${label} should be disabled`);
+  }
+});
+
 test("standalone quote sums each product's allocation, supports short terms and does not show missing costs as zero", () => {
   assert.deepEqual(protectionQuoteTotals(items, pricing), {
     price: 3095,

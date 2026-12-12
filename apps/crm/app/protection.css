@@ -381,8 +381,15 @@
   display: grid;
   gap: 18px;
 }
-.protection-quote-products > .btn {
-  justify-self: start;
+.protection-quote-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+.protection-quote-picker label {
+  width: 16rem;
+  max-width: 100%;
 }
 .protection-quote-row-head {
   display: flex;

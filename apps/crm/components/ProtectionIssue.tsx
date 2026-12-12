@@ -13,10 +13,10 @@ import type { ManagementRun } from "./ServiceWorkspace";
 import { Modal } from "./ui";
 import { ProtectionQuoteProducts } from "./ProtectionQuoteProducts";
 import {
-  newProtectionQuoteItem,
   protectionQuoteCoverage,
   protectionQuoteProductSchema,
   type ProtectionQuote,
+  type ProtectionQuoteItem,
 } from "../lib/protection-quote";
 import { ProtectionPDFPreview } from "./ProtectionPDFPreview";
 import {
@@ -64,16 +64,10 @@ export function ProtectionIssue({
   onIssued,
 }: Props) {
   const [linkedIds] = useState(() =>
-    Array.from({ length: products?.length ?? 1 }, () => crypto.randomUUID()),
+    Array.from({ length: products?.length ?? 0 }, () => crypto.randomUUID()),
   );
   const pricing = ws.product_pricing?.[0];
-  const [items, setItems] = useState(() => [
-    newProtectionQuoteItem(
-      crypto.randomUUID(),
-      "deluxe",
-      pricing?.active?.annual_miles,
-    ),
-  ]);
+  const [items, setItems] = useState<ProtectionQuoteItem[]>([]);
   const ids = quote ? linkedIds : items.map((p) => p.id);
   const documentCount = ids.length + issuedContracts.length + (gap ? 1 : 0);
   const [quotePreview, setQuotePreview] = useState<ProtectionQuote | null>(
@@ -106,6 +100,7 @@ export function ProtectionIssue({
     setError("");
   };
   function printQuote() {
+    if (!items.length) return;
     const coverages = [];
     for (const item of items) {
       const parsed = protectionQuoteProductSchema.safeParse(
@@ -136,6 +131,7 @@ export function ProtectionIssue({
     });
   }
   function inputs(): ProtectionInput[] | null {
+    if (!ids.length) return null;
     const common = {
       ...values,
       opportunity_id: quote?.opportunity_id ?? null,
@@ -357,7 +353,7 @@ export function ProtectionIssue({
               <button
                 className="btn"
                 type="button"
-                disabled={blocked}
+                disabled={blocked || !items.length}
                 onClick={printQuote}
               >
                 Preview / print quote
@@ -560,7 +556,7 @@ export function ProtectionIssue({
           <button
             className="btn"
             type="button"
-            disabled={blocked}
+            disabled={blocked || !ids.length}
             onClick={() => {
               if (!form.current?.reportValidity()) return;
               const c = inputs();
@@ -573,11 +569,13 @@ export function ProtectionIssue({
           </button>
           <button
             className="btn primary"
-            disabled={blocked || !reviewed || !confirmed}
+            disabled={blocked || !ids.length || !reviewed || !confirmed}
           >
             {saving
               ? "Preparing contracts…"
-              : `Issue ${ids.length} ${ids.length === 1 ? "contract" : "contracts"} & print${gap ? ` ${documentCount} documents` : ""}`}
+              : !ids.length
+                ? "Issue & print"
+                : `Issue ${ids.length} ${ids.length === 1 ? "contract" : "contracts"} & print${gap ? ` ${documentCount} documents` : ""}`}
           </button>
         </div>
       </form>

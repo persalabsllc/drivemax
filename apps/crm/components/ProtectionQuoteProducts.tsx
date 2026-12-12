@@ -1,4 +1,5 @@
 "use client";
+import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { fullMoney } from "../lib/model";
 import {
@@ -9,6 +10,7 @@ import {
 import {
   isMechanicalPlan,
   protectionDescriptions,
+  protectionPlanIds,
   type ProtectionPlan,
 } from "../lib/protection-programs";
 import {
@@ -36,6 +38,8 @@ export function ProtectionQuoteProducts({
   issuedOn: string;
   startMiles: string;
 }) {
+  const [planToAdd, setPlanToAdd] = useState<ProtectionPlan | "">("");
+  const atLimit = items.length >= 30;
   const update = (id: string, patch: Partial<ProtectionQuoteItem>) =>
     onChange(items.map((p) => (p.id === id ? { ...p, ...patch } : p)));
   const totals = protectionQuoteTotals(items, pricing);
@@ -43,9 +47,47 @@ export function ProtectionQuoteProducts({
   return (
     <div className="protection-quote-products">
       <p className="ops-help">
-        Choose products and enter customer prices to build a quote. Add customer
-        and vehicle details below when ready to issue.
+        Add the products you want to quote, then enter their prices. You can
+        print a quote before entering customer and vehicle details.
       </p>
+      <div className="protection-quote-picker">
+        <label>
+          Product to add
+          <select
+            value={planToAdd}
+            disabled={disabled || atLimit}
+            onChange={(event) =>
+              setPlanToAdd(event.target.value as ProtectionPlan | "")
+            }
+          >
+            <option value="">Choose a product</option>
+            {protectionPlanIds.map((plan) => (
+              <option key={plan} value={plan}>
+                {protectionPlans[plan]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          type="button"
+          className="btn"
+          disabled={disabled || atLimit || !planToAdd}
+          onClick={() => {
+            if (!planToAdd || atLimit) return;
+            onChange([
+              ...items,
+              newProtectionQuoteItem(
+                crypto.randomUUID(),
+                planToAdd,
+                pricing?.active?.annual_miles,
+              ),
+            ]);
+            setPlanToAdd("");
+          }}
+        >
+          <Plus size={16} /> Add product
+        </button>
+      </div>
       {!pricing?.active && (
         <p className="pricing-status" role="status">
           The automatic cost schedule is inactive. Customer prices can still be
@@ -113,7 +155,6 @@ export function ProtectionQuoteProducts({
                 type="button"
                 className="text-btn"
                 aria-label={`Remove product ${index + 1}`}
-                disabled={items.length === 1}
                 onClick={() => onChange(items.filter((x) => x.id !== p.id))}
               >
                 <Trash2 size={15} /> Remove
@@ -166,9 +207,9 @@ export function ProtectionQuoteProducts({
                     });
                   }}
                 >
-                  {Object.entries(protectionPlans).map(([key, name]) => (
-                    <option key={key} value={key}>
-                      {name}
+                  {protectionPlanIds.map((plan) => (
+                    <option key={plan} value={plan}>
+                      {protectionPlans[plan]}
                     </option>
                   ))}
                 </select>
@@ -253,32 +294,6 @@ export function ProtectionQuoteProducts({
           </fieldset>
         );
       })}
-      <button
-        type="button"
-        className="btn"
-        disabled={disabled || items.length >= 30}
-        onClick={() => {
-          const plan =
-            (Object.keys(protectionPlans) as ProtectionPlan[]).find(
-              (plan) =>
-                !items.some((p) => p.plan === plan) &&
-                !(
-                  isMechanicalPlan(plan) &&
-                  items.some((p) => isMechanicalPlan(p.plan))
-                ),
-            ) ?? "deluxe";
-          onChange([
-            ...items,
-            newProtectionQuoteItem(
-              crypto.randomUUID(),
-              plan,
-              pricing?.active?.annual_miles,
-            ),
-          ]);
-        }}
-      >
-        <Plus size={16} /> Add product
-      </button>
       <div className="protection-quote-totals" aria-live="polite">
         <div>
           <small>

@@ -138,6 +138,7 @@ import {
 import { demoAppointments } from "./appointments-demo";
 import { demoQuickQuote } from "./quick-quote";
 import { fiMenuSchema, fiSelectionMatches } from "./fi-menu";
+import { gapEligible, gapProgram, hasDuplicateGap } from "./gap";
 import {
   inventorySchema,
   vehicleDetailsSchema,
@@ -534,6 +535,25 @@ export const quoteSchema = z
     "The selected F&I package does not match the deal products. Apply the package again.",
   )
   .superRefine((values, ctx) => {
+    const waivers = [
+      ...(values.products ?? []),
+      ...(values.fiMenu?.products ?? []),
+    ].filter((p) => p.gap_program === gapProgram);
+    if (waivers.length && !gapEligible(values))
+      ctx.addIssue({
+        code: "custom",
+        message: "GAP is available only on eligible financed deals.",
+      });
+    if (waivers.some((p) => p.term_months !== values.months))
+      ctx.addIssue({
+        code: "custom",
+        message: "The GAP term must match the selected loan term.",
+      });
+    if (hasDuplicateGap(values.products ?? []))
+      ctx.addIssue({
+        code: "custom",
+        message: "Only one GAP waiver may be elected on a deal.",
+      });
     if (
       values.rebateAmount &&
       (!values.rebateSource?.trim() || values.financingSource !== "drive-max")

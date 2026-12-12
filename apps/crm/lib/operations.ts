@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { gapCost, gapMaximumPrice, gapProgram, gapProvider } from "./gap";
 import { pricingSnapshotSchema } from "./protection-pricing";
 import {
   protectionPlanIds,
@@ -36,6 +37,7 @@ export const productKinds = {
 } as const;
 export const productSchema = z
   .object({
+    gap_program: z.literal(gapProgram).optional(),
     pricing_snapshot: pricingSnapshotSchema.optional(),
     protection_plan: z.enum(protectionPlanIds).optional(),
     unlimited_miles: z.boolean().optional(),
@@ -64,6 +66,39 @@ export const productSchema = z
     notes: z.string().max(2000),
   })
   .superRefine((p, ctx) => {
+    if (p.gap_program === gapProgram) {
+      if (
+        p.cost !== gapCost ||
+        p.price < gapCost ||
+        p.price > gapMaximumPrice ||
+        Math.round(p.price * 100) / 100 !== p.price
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          message:
+            "GAP costs $299. Enter a retail price from $299.00 to $1,500.00 in whole cents.",
+        });
+      }
+      if (
+        p.kind !== "gap" ||
+        p.provider !== gapProvider ||
+        p.protection_plan ||
+        p.pricing_snapshot ||
+        p.deductible !== 0 ||
+        p.mileage_limit !== 0 ||
+        p.unlimited_miles ||
+        p.maintenance_visits !== undefined ||
+        p.claim_limit !== undefined ||
+        p.term_months < 1 ||
+        p.term_months > 120
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          message: "GAP must use the loan term and the GAP waiver terms.",
+        });
+      }
+      return;
+    }
     if (!p.protection_plan) return;
     const mechanical = isMechanicalPlan(p.protection_plan);
     const invalid =
@@ -341,12 +376,13 @@ export function productsTotal(v: FinanceValues) {
 }
 export const productCostFor = (s: Sale, p: FIProduct) =>
   recordedProductCost(s.accounting ?? {}, p);
-const recordedProductCost = (a: Partial<DealAccounting>, p: FIProduct) =>
-  p.pricing_snapshot
-    ? p.cost
-    : Object.hasOwn(a.product_costs ?? {}, p.id)
-      ? (a.product_costs![p.id] ?? null)
-      : (p.cost ?? null);
+function recordedProductCost(a: Partial<DealAccounting>, p: FIProduct) {
+  if (p.gap_program === gapProgram) return gapCost;
+  if (p.pricing_snapshot) return p.cost;
+  return Object.hasOwn(a.product_costs ?? {}, p.id)
+    ? (a.product_costs![p.id] ?? null)
+    : (p.cost ?? null);
+}
 
 /** Shared gross basis for live desking estimates and the closed-deal ledger. */
 export function quoteGross(

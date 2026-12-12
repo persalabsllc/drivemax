@@ -21,7 +21,8 @@ function Product({ product }: { product: CustomerProduct }) {
       {product.provider && <span>{product.provider}</span>}
       {product.description && <p>{product.description}</p>}
       <small>
-        {product.coverage} · {fullMoney(product.deductible)} deductible
+        {product.coverage}
+        {!product.gap_program && <> · {fullMoney(product.deductible)} deductible</>}
       </small>
     </div>
   );

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { currentTrade, currentVehicleQuote, reviewedTax } from "./deal-jacket";
 import { customerFIProduct, fiSelectionMatches } from "./fi-menu";
+import { gapProgram } from "./gap";
 import { calculateQuote, isDriveMaxFinancing } from "./finance";
 import {
   opportunityCustomer,
@@ -418,7 +419,7 @@ export function buildRetailInstallmentContract(input: {
       coverage: [
         row.description,
         row.coverage,
-        `Deductible $${row.deductible.toFixed(2)}`,
+        p.gap_program === gapProgram ? "" : `Deductible $${row.deductible.toFixed(2)}`,
       ]
         .filter(Boolean)
         .join(" / "),

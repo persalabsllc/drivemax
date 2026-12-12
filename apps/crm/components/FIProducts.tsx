@@ -9,6 +9,17 @@ import {
   sum,
 } from "../lib/operations";
 import { fullMoney } from "../lib/model";
+import type { FinanceValues } from "../lib/finance";
+import {
+  gapCost,
+  gapEligible,
+  gapMaximumPrice,
+  gapName,
+  gapProgram,
+  hasDuplicateGap,
+  newGapProduct,
+  syncGapTerms,
+} from "../lib/gap";
 import {
   protectionDeductibles,
   protectionPlans,
@@ -27,6 +38,8 @@ function programValues(p: FIProduct, plan: ProtectionPlan): Partial<FIProduct> {
   return {
     kind: protectionKind(plan),
     protection_plan: plan,
+    gap_program: undefined,
+    ...(p.gap_program ? { cost: null, price: 0 } : {}),
     provider: protectionIssuer.name,
     name: `Drive Max Protection ${protectionPlans[plan]}`,
     contract_number: "",
@@ -53,7 +66,9 @@ export function FIProducts({
   temporary = false,
   menuCatalog = false,
   pricing,
+  financing,
 }: {
+  financing: Pick<FinanceValues, "mode" | "financingSource" | "months">;
   products?: FIProduct[];
   pricing?: ProductPricing;
   legacy: number;
@@ -65,7 +80,11 @@ export function FIProducts({
 }) {
   const [items, setItems] = useState<FIProduct[]>(
       () =>
-        products?.map((p) => (readOnly ? p : priceProduct(p, pricing))) ??
+        products?.map((p) =>
+          readOnly
+            ? p
+            : priceProduct(syncGapTerms(p, financing.months), pricing),
+        ) ??
         (legacy
           ? [
               {
@@ -92,6 +111,28 @@ export function FIProducts({
         x.id === id ? priceProduct({ ...x, ...p }, pricing) : x,
       ),
     );
+  const offersGap =
+    gapEligible(financing) &&
+    Number.isInteger(financing.months) &&
+    financing.months > 0 &&
+    financing.months <= 120;
+  function selectProduct(product: FIProduct, selected: string) {
+    if (selected === gapProgram) {
+      if (
+        !offersGap ||
+        pricing?.issued_costs?.[product.id] ||
+        items.some((p) => p.id !== product.id && p.kind === "gap")
+      )
+        return;
+      setItems((current) =>
+        current.map((p) =>
+          p.id === product.id ? newGapProduct(product.id, financing.months) : p,
+        ),
+      );
+      return;
+    }
+    update(product.id, programValues(product, selected as ProtectionPlan));
+  }
   const movedIndex = items.findIndex((p) => p.id === movedId);
   const productName = (p: FIProduct) => p.name?.trim() || productKinds[p.kind];
   function moveProduct(
@@ -131,12 +172,18 @@ export function FIProducts({
       {label}
       <input
         type="number"
-        min="0"
-        max="1000000"
+        aria-label={label}
+        aria-describedby={
+          p.gap_program && k === "price" ? `retail-range-${p.id}` : undefined
+        }
+        min={p.gap_program && k === "price" ? gapCost : 0}
+        max={p.gap_program && k === "price" ? gapMaximumPrice : 1000000}
         step="0.01"
         required={k !== "cost"}
         disabled={
-          readOnly || (k === "cost" && !!pricing?.active && !!p.protection_plan)
+          readOnly ||
+          (k === "cost" &&
+            (!!p.gap_program || (!!pricing?.active && !!p.protection_plan)))
         }
         value={p[k] ?? ""}
         placeholder={k === "cost" ? "Cost unknown" : ""}
@@ -149,6 +196,11 @@ export function FIProducts({
           })
         }
       />
+      {p.gap_program && k === "price" && (
+        <small id={`retail-range-${p.id}`}>
+          {fullMoney(gapCost)} to {fullMoney(gapMaximumPrice)}
+        </small>
+      )}
     </label>
   );
   return (
@@ -156,8 +208,8 @@ export function FIProducts({
       title={menuCatalog ? "Menu products" : "F&I products"}
       subtitle={
         menuCatalog
-          ? "Choose Drive Max Protection coverage, cost and customer price, then build your menu options."
-          : "Drive Max Protection prices flow into the quote. Product costs remain internal."
+          ? "Choose the products and customer prices for each menu option."
+          : "Customer prices flow into the quote. Product costs remain internal."
       }
       wide
       onClose={onClose}
@@ -167,10 +219,16 @@ export function FIProducts({
         onSubmit={(e) => {
           e.preventDefault();
           try {
-            if (items.some((p) => !p.protection_plan))
+            if (items.some((p) => !p.protection_plan && !p.gap_program))
               throw Error(
-                "Choose a Drive Max Protection plan for each product, or remove the previously saved product before applying.",
+                "Choose an available product for each row or remove it before applying.",
               );
+            if (items.some((p) => p.gap_program) && !offersGap)
+              throw Error(
+                "Review the financing and loan term before adding GAP.",
+              );
+            if (hasDuplicateGap(items))
+              throw Error("Only one GAP waiver can be offered on this deal.");
             const parsed = items.map((p) => productSchema.parse(p));
             if (parsed.length > 30) throw Error("Up to 30 products per menu");
             if (sum(parsed.map((p) => p.price)) > 1000000)
@@ -203,19 +261,27 @@ export function FIProducts({
               <label>
                 Product
                 <select
-                  value={p.protection_plan ?? ""}
+                  value={p.gap_program ?? p.protection_plan ?? ""}
                   required
                   disabled={readOnly}
-                  onChange={(e) => {
-                    update(
-                      p.id,
-                      programValues(p, e.target.value as ProtectionPlan),
-                    );
-                  }}
+                  onChange={(e) => selectProduct(p, e.target.value)}
                 >
-                  {!p.protection_plan && (
+                  {!p.protection_plan && !p.gap_program && (
                     <option value="" disabled>
                       {readOnly ? productName(p) : "Choose Drive Max coverage"}
+                    </option>
+                  )}
+                  {(offersGap || p.gap_program) && (
+                    <option
+                      value={gapProgram}
+                      disabled={
+                        !!pricing?.issued_costs?.[p.id] ||
+                        items.some(
+                          (other) => other.id !== p.id && other.kind === "gap",
+                        )
+                      }
+                    >
+                      {gapName}
                     </option>
                   )}
                   {Object.entries(protectionPlans).map(([id, name]) => (
@@ -270,10 +336,10 @@ export function FIProducts({
                 </div>
               )}
             </div>
-            {!readOnly && !p.protection_plan && (
+            {!readOnly && !p.protection_plan && !p.gap_program && (
               <p className="ops-help">
-                Previously saved: {productName(p)}. Choose Drive Max coverage
-                above or remove this product before applying the updated quote.
+                Previously saved: {productName(p)}. Choose an available product
+                or remove this row before applying the updated quote.
               </p>
             )}
             {!readOnly &&
@@ -292,7 +358,7 @@ export function FIProducts({
               <label>
                 Product name (customer-facing)
                 <input
-                  disabled={readOnly}
+                  disabled={readOnly || !!p.gap_program}
                   value={p.name ?? ""}
                   placeholder={productKinds[p.kind]}
                   maxLength={80}
@@ -303,15 +369,19 @@ export function FIProducts({
                 Provider
                 <input disabled value={p.provider} maxLength={250} />
               </label>
-              <label>
-                Contract number
-                <input
-                  disabled
-                  placeholder={p.protection_plan ? "Assigned when issued" : ""}
-                  value={p.contract_number}
-                  maxLength={250}
-                />
-              </label>
+              {!p.gap_program && (
+                <label>
+                  Contract number
+                  <input
+                    disabled
+                    placeholder={
+                      p.protection_plan ? "Assigned when issued" : ""
+                    }
+                    value={p.contract_number}
+                    maxLength={250}
+                  />
+                </label>
+              )}
               <label>
                 Term (months)
                 <input
@@ -319,30 +389,36 @@ export function FIProducts({
                   min={p.protection_plan ? 1 : 0}
                   max={p.protection_plan ? 120 : 240}
                   required={!!p.protection_plan}
-                  disabled={readOnly || p.protection_plan === "appearance"}
+                  disabled={
+                    readOnly ||
+                    !!p.gap_program ||
+                    p.protection_plan === "appearance"
+                  }
                   value={p.term_months || ""}
                   onChange={(e) =>
                     update(p.id, { term_months: Number(e.target.value) })
                   }
                 />
               </label>
-              <label>
-                {p.protection_plan
-                  ? "Additional covered miles"
-                  : "Coverage mileage limit"}
-                <input
-                  type="number"
-                  min={p.protection_plan && !p.unlimited_miles ? 1 : 0}
-                  max="3000000"
-                  required={!!p.protection_plan && !p.unlimited_miles}
-                  disabled={readOnly || !!p.unlimited_miles}
-                  placeholder={p.unlimited_miles ? "Unlimited mileage" : ""}
-                  value={p.mileage_limit || ""}
-                  onChange={(e) =>
-                    update(p.id, { mileage_limit: Number(e.target.value) })
-                  }
-                />
-              </label>
+              {!p.gap_program && (
+                <label>
+                  {p.protection_plan
+                    ? "Additional covered miles"
+                    : "Coverage mileage limit"}
+                  <input
+                    type="number"
+                    min={p.protection_plan && !p.unlimited_miles ? 1 : 0}
+                    max="3000000"
+                    required={!!p.protection_plan && !p.unlimited_miles}
+                    disabled={readOnly || !!p.unlimited_miles}
+                    placeholder={p.unlimited_miles ? "Unlimited mileage" : ""}
+                    value={p.mileage_limit || ""}
+                    onChange={(e) =>
+                      update(p.id, { mileage_limit: Number(e.target.value) })
+                    }
+                  />
+                </label>
+              )}
               {p.protection_plan ? (
                 <label>
                   Deductible
@@ -364,7 +440,7 @@ export function FIProducts({
                   </select>
                 </label>
               ) : (
-                money(p, "deductible", "Deductible")
+                !p.gap_program && money(p, "deductible", "Deductible")
               )}
               {p.protection_plan && !isMechanicalPlan(p.protection_plan) && (
                 <label>
@@ -480,7 +556,7 @@ export function FIProducts({
             <label>
               Coverage description (customer-facing)
               <textarea
-                disabled={readOnly || !!p.protection_plan}
+                disabled={readOnly || !!p.protection_plan || !!p.gap_program}
                 value={p.description ?? ""}
                 maxLength={400}
                 placeholder="Coverage is set by the selected Drive Max plan."

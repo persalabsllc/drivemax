@@ -256,7 +256,7 @@ export function ProtectionFromQuote({
   });
   const viewed = contracts.find((c) => c.id === viewId);
   const outside = (quote.values.products ?? []).filter(
-    (p) => !p.protection_plan,
+    (p) => !p.protection_plan && !p.gap_program,
   );
   return (
     <div className="protection-from-quote">

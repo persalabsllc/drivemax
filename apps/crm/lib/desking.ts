@@ -6,6 +6,7 @@ import {
 } from "./model";
 import { type InventoryVehicle, type Trade } from "./vehicles";
 import { driveMaxLenderFinance, isDriveMaxFinancing } from "./finance";
+import { syncGapTerms } from "./gap";
 const tradeKeys: (keyof Trade)[] = [
   "vin",
   "mileage",
@@ -93,6 +94,17 @@ export function selectedDeskingValues(draft: QuoteValues): QuoteValues {
   const selected = terms[draft.selectedOption ?? 2];
   return {
     ...draft,
+    ...(draft.products && {
+      products: draft.products.map((p) => syncGapTerms(p, selected.months)),
+    }),
+    ...(draft.fiMenu && {
+      fiMenu: {
+        ...draft.fiMenu,
+        products: draft.fiMenu.products.map((p) =>
+          syncGapTerms(p, selected.months),
+        ),
+      },
+    }),
     apr: draft.mode === "cash" ? 0 : selected.apr,
     months: selected.months,
     ...(isDriveMaxFinancing(draft)

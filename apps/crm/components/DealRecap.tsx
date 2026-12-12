@@ -257,10 +257,10 @@ export function RecapDocument({ ws, sale }: { ws: Workspace; sale: Sale }) {
                 </small>
               </td>
               <td>
-                {p.term_months || "—"} mo /{" "}
-                {p.mileage_limit ? p.mileage_limit.toLocaleString() : "—"}
+                {p.term_months || "—"} mo
+                {!p.gap_program && ` / ${p.mileage_limit ? p.mileage_limit.toLocaleString() : "—"}`}
               </td>
-              <td>{fmt(p.deductible)}</td>
+              <td>{p.gap_program ? "—" : fmt(p.deductible)}</td>
               <td>{fmt(productCostFor(s, p))}</td>
               <td>{fmt(p.price)}</td>
               <td>
@@ -565,7 +565,7 @@ function AccountingEditor({
                   max="1000000"
                   step="0.01"
                   value={productCostFor(currentSale, p) ?? ""}
-                  disabled={!!p.pricing_snapshot}
+                  disabled={!!p.pricing_snapshot || !!p.gap_program}
                   placeholder="Not recorded"
                   onChange={(e) =>
                     setA({

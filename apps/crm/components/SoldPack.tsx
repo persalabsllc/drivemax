@@ -44,6 +44,7 @@ import {
 import { printVehicleSchema } from "../lib/inventory-print";
 import { jacketFiles } from "../lib/jacket-files";
 import { jacketQuote } from "../lib/deal-jacket";
+import { gapWaiverQuote, gapWaiverTerms } from "../lib/gap-waiver";
 import {
   collectionFormsQuote,
   proposedCollectionTerms,
@@ -270,6 +271,7 @@ export function SoldPack({
   const financingQuote = fullPack
     ? collectionFormsQuote(o, workspace.quotes)
     : null;
+  const gapQuote = fullPack ? gapWaiverQuote(o, workspace.quotes) : null;
   const agreed =
     o.agreed_quote_id &&
     jacketQuote(o, workspace.quotes)?.id === o.agreed_quote_id;
@@ -547,21 +549,27 @@ export function SoldPack({
     }
     return new Uint8Array(await response.arrayBuffer());
   }
-  async function openFinancingForms() {
+  async function gapPages() {
+    if (!gapQuote) throw Error("Select the agreed proposal containing Drive Max GAP.");
+    const { buildGapWaiverPdf, gapWaiverFonts } = await import("../lib/gap-waiver-pdf");
+    return buildGapWaiverPdf(gapWaiverTerms(o, customer, gapQuote), await gapWaiverFonts());
+  }
+  async function openFinancingForms(gap = false) {
+    const title = gap ? "Drive Max GAP waiver" : "Drive Max financing forms";
     const tab = window.open("", "_blank");
     if (!tab) {
       setError(
-        "Allow a PDF window to open, then select the financing forms again.",
+        "Allow a PDF window to open, then select the form again.",
       );
       return;
     }
     tab.opener = null;
-    tab.document.title = "Drive Max financing forms";
-    tab.document.body.textContent = "Preparing financing forms…";
+    tab.document.title = title;
+    tab.document.body.textContent = "Preparing " + title + "…";
     setWorking(true);
     setError("");
     try {
-      const bytes = await financingPages();
+      const bytes = gap ? await gapPages() : await financingPages();
       const file = URL.createObjectURL(
         new Blob([new Uint8Array(bytes)], { type: "application/pdf" }),
       );
@@ -681,6 +689,7 @@ export function SoldPack({
           ),
         );
         if (financingQuote) await append(await financingPages());
+        if (gapQuote) await append(await gapPages());
         if (customWarranty) {
           const response = await fetch("/api/deal-files/" + writtenWarranty, {
             cache: "no-store",
@@ -873,9 +882,18 @@ export function SoldPack({
             className="btn small"
             type="button"
             disabled={disabled}
-            onClick={openFinancingForms}
+            onClick={() => openFinancingForms()}
           >
             <FileText size={15} /> Open financing forms separately
+          </button>
+        </section>
+      )}
+      {gapQuote && (
+        <section className="print-preflight">
+          <h3>Guaranteed Asset Protection</h3>
+          <p>The Sold Pack includes the elected GAP waiver. Have the buyer review and sign the separate election and give them a completed copy.</p>
+          <button className="btn small" type="button" disabled={disabled} onClick={() => openFinancingForms(true)}>
+            <FileText size={15} /> Print GAP waiver
           </button>
         </section>
       )}

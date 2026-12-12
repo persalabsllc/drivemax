@@ -2,6 +2,7 @@ import type { Customer, PrintableQuote } from "./model";
 import { assignedRebate, calculateQuote, deskPayment } from "./finance";
 import { productsTotal } from "./operations";
 import { fiCoverage, fiProductName } from "./fi-menu";
+import { gapDescription, gapProgram } from "./gap";
 import { deskingPaymentOptions } from "./desking";
 import { vehicleName } from "./vehicles";
 
@@ -85,7 +86,8 @@ export function customerQuotePresentation(
         amount: p.price,
         terms: [
           fiCoverage(p),
-          Number.isFinite(p.deductible)
+          p.gap_program === gapProgram ? gapDescription : "",
+          p.gap_program !== gapProgram && Number.isFinite(p.deductible)
             ? quoteMoney(p.deductible) + " deductible"
             : "",
         ]

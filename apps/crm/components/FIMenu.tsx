@@ -14,12 +14,14 @@ import {
   fiOptionValues,
   fiProductName,
   newFIMenu,
+  withoutGapMenu,
   cloneFIMenu,
   fiPresentationKey,
   type FIMenu as Menu,
   type FIChoice,
 } from "../lib/fi-menu";
 import { productsTotal } from "../lib/operations";
+import { gapEligible, syncGapTerms } from "../lib/gap";
 import { FIProducts } from "./FIProducts";
 import { FIMenuPrint } from "./FIMenuPrint";
 import { PrintDocument } from "./PrintDocument";
@@ -58,7 +60,9 @@ export function FIMenu({
     ? menuDraft
     : {
         ...menuDraft,
-        products: menuDraft.products.map((p) => priceProduct(p, pricing)),
+        products: menuDraft.products.map((p) =>
+          priceProduct(syncGapTerms(p, quote.values.months), pricing),
+        ),
       };
   const [editing, setEditing] = useState(false),
     [printing, setPrinting] = useState(false),
@@ -71,9 +75,22 @@ export function FIMenu({
     .sort((a, b) => b.created_at.localeCompare(a.created_at))
     .slice(0, 30);
   function checkedMenu() {
-    if (!readOnly && menu.products.some((p) => !p.protection_plan)) {
+    if (
+      !readOnly &&
+      menu.products.some((p) => !p.protection_plan && !p.gap_program)
+    ) {
       setError(
-        "Only Drive Max Protection products are available. Open Edit menu products to replace or remove previously saved products before applying this menu.",
+        "Open Edit menu products to replace or remove previously saved products that are unavailable for this deal.",
+      );
+      return null;
+    }
+    if (
+      !readOnly &&
+      !gapEligible(quote.values) &&
+      menu.products.some((p) => p.gap_program)
+    ) {
+      setError(
+        "GAP is unavailable for this financing. Remove it from the menu before continuing.",
       );
       return null;
     }
@@ -174,7 +191,20 @@ export function FIMenu({
               onChange={(e) => {
                 const q = prior.find((q) => q.id === e.target.value);
                 if (q?.values.fiMenu) {
-                  setMenu(cloneFIMenu(q.values.fiMenu));
+                  let cloned = cloneFIMenu(q.values.fiMenu);
+                  if (
+                    !gapEligible(quote.values) &&
+                    cloned.products.some((p) => p.gap_program)
+                  ) {
+                    if (
+                      !window.confirm(
+                        "GAP is unavailable for this financing. Copy the other products and options?",
+                      )
+                    )
+                      return;
+                    cloned = withoutGapMenu(cloned);
+                  }
+                  setMenu(cloned);
                   setError("");
                 }
               }}
@@ -199,8 +229,8 @@ export function FIMenu({
           <div className="fi-menu-empty">
             <h3>Start with the products you offer</h3>
             <p>
-              Choose Drive Max Protection coverage, cost and selling price. Then
-              include each product in the options below.
+              Choose products and selling prices, then include each product in
+              the options below.
             </p>
             <button className="btn primary" onClick={() => setEditing(true)}>
               Add menu products
@@ -272,7 +302,11 @@ export function FIMenu({
                         type="checkbox"
                         aria-label={`${option.name}: ${fiProductName(product)}`}
                         checked={option.product_ids.includes(product.id)}
-                        disabled={readOnly || busy || !product.protection_plan}
+                        disabled={
+                          readOnly ||
+                          busy ||
+                          (!product.protection_plan && !product.gap_program)
+                        }
                         onChange={(e) =>
                           setMenu({
                             ...menu,
@@ -341,6 +375,8 @@ export function FIMenu({
                 Applying an option saves a new Desking version and updates the
                 bill-of-sale amounts. Print the final acceptance from Desking
                 for the customer’s signature.
+                {menu.products.some((p) => p.gap_program) &&
+                  " A buyer purchasing GAP also signs the GAP waiver addendum in the Sold Pack."}
               </p>
               <small>
                 Save menu keeps the offered options and leaves the current deal
@@ -369,6 +405,7 @@ export function FIMenu({
       </div>
       {editing && (
         <FIProducts
+          financing={quote.values}
           pricing={pricing}
           menuCatalog
           products={menu.products}

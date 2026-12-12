@@ -1,5 +1,6 @@
 import { demoAttention } from "./attention";
 import { lenderAccounting } from "./finance";
+import { gapCost, gapProgram } from "./gap";
 import type { Command, Opportunity, Staff, Workspace } from "./model";
 import {
   commissionPlanConflict,
@@ -328,6 +329,16 @@ export function demoOperations(
       throw Error(
         "Accounting changed in another session. Reload before saving.",
       );
+    for (const product of sale.snapshot.quote?.values.products ?? []) {
+      if (
+        product.gap_program === gapProgram &&
+        Object.hasOwn(p.accounting.product_costs, product.id) &&
+        p.accounting.product_costs[product.id] !== gapCost
+      )
+        throw Error(
+          "The dealer cost of the Drive Max GAP waiver is fixed at $299.",
+        );
+    }
     for (const old of s.commissions!.filter(
       (c) => c.sale_id === sale.id && c.paid_amount > 0,
     )) {

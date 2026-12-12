@@ -7,6 +7,13 @@ import {
   type FIProduct,
 } from "./operations";
 import { calculateQuote, type FinanceValues } from "./finance";
+import {
+  gapDescription,
+  gapName,
+  gapProgram,
+  hasDuplicateGap,
+  syncGapTerms,
+} from "./gap";
 
 export const fiMenuSchema = z
   .object({
@@ -34,6 +41,9 @@ export const fiMenuSchema = z
         message: "Each menu product must have a unique ID",
       });
     for (const option of menu.packages) {
+      const products = menu.products.filter((p) =>
+        option.product_ids.includes(p.id),
+      );
       if (
         new Set(option.product_ids).size !== option.product_ids.length ||
         option.product_ids.some((id) => !ids.has(id))
@@ -42,13 +52,12 @@ export const fiMenuSchema = z
           code: "custom",
           message: "Check the products included in each menu option",
         });
-      if (
-        sum(
-          menu.products
-            .filter((p) => option.product_ids.includes(p.id))
-            .map((p) => p.price),
-        ) > 1000000
-      )
+      if (hasDuplicateGap(products))
+        ctx.addIssue({
+          code: "custom",
+          message: "Include only one GAP waiver in each option.",
+        });
+      if (sum(products.map((p) => p.price)) > 1000000)
         ctx.addIssue({
           code: "custom",
           message: "Combined product prices exceed the quote limit",
@@ -58,19 +67,23 @@ export const fiMenuSchema = z
 export type FIMenu = z.infer<typeof fiMenuSchema>;
 export type FIChoice = Exclude<FIMenu["selected"], null>;
 export const fiProductName = (p: FIProduct) =>
-  p.name?.trim() || productKinds[p.kind];
+  p.gap_program === gapProgram
+    ? gapName
+    : p.name?.trim() || productKinds[p.kind];
 export const fiCoverage = (p: FIProduct) =>
-  [
-    p.term_months ? `${p.term_months} months` : "Term not specified",
-    p.mileage_limit
-      ? `${p.mileage_limit.toLocaleString("en-US")} ${p.protection_plan ? "additional miles" : "miles"}`
-      : p.unlimited_miles
-        ? "Unlimited miles"
-        : "Mileage not specified",
-    ...(p.protection_plan === "maintenance" && p.maintenance_visits
-      ? [`${p.maintenance_visits} visits · $125 per visit`]
-      : []),
-  ].join(" / ");
+  p.gap_program === gapProgram
+    ? `${p.term_months}-month loan term`
+    : [
+        p.term_months ? `${p.term_months} months` : "Term not specified",
+        p.mileage_limit
+          ? `${p.mileage_limit.toLocaleString("en-US")} ${p.protection_plan ? "additional miles" : "miles"}`
+          : p.unlimited_miles
+            ? "Unlimited miles"
+            : "Mileage not specified",
+        ...(p.protection_plan === "maintenance" && p.maintenance_visits
+          ? [`${p.maintenance_visits} visits · $125 per visit`]
+          : []),
+      ].join(" / ");
 
 export function newFIMenu(products: FIProduct[] = [], legacy = 0): FIMenu {
   const items = structuredClone(
@@ -124,6 +137,21 @@ export function cloneFIMenu(menu: FIMenu): FIMenu {
     })),
   };
 }
+export function withoutGapMenu(menu: FIMenu): FIMenu {
+  const gapIds = new Set(
+    menu.products.filter((p) => p.gap_program === gapProgram).map((p) => p.id),
+  );
+  if (!gapIds.size) return menu;
+  return {
+    ...menu,
+    products: menu.products.filter((p) => !gapIds.has(p.id)),
+    packages: menu.packages.map((option) => ({
+      ...option,
+      product_ids: option.product_ids.filter((id) => !gapIds.has(id)),
+    })),
+    selected: null,
+  };
+}
 export function fiSelectedProducts(
   menu: FIMenu,
   choice: FIChoice,
@@ -139,12 +167,16 @@ export function fiOptionValues(
   menu: FIMenu,
   choice: FIChoice,
 ): FinanceValues {
-  const products = fiSelectedProducts(menu, choice);
+  const pricedMenu = {
+    ...menu,
+    products: menu.products.map((p) => syncGapTerms(p, base.months)),
+  };
+  const products = fiSelectedProducts(pricedMenu, choice);
   const values = {
     ...base,
     products,
     serviceContract: sum(products.map((p) => p.price)),
-    fiMenu: { ...menu, selected: choice },
+    fiMenu: { ...pricedMenu, selected: choice },
   };
   return { ...values, tax: calculateQuote(values).tax };
 }
@@ -208,11 +240,13 @@ export function fiPresentationKey(values: FinanceValues) {
 export function customerFIProduct(p: FIProduct) {
   return {
     id: p.id,
+    ...(p.gap_program === gapProgram ? { gap_program: gapProgram } : {}),
     ...(p.protection_plan ? { protection_plan: p.protection_plan } : {}),
     ...(p.claim_limit ? { claim_limit: p.claim_limit } : {}),
     name: fiProductName(p),
     provider: p.provider,
-    description: p.description || "",
+    description:
+      p.gap_program === gapProgram ? gapDescription : p.description || "",
     coverage: fiCoverage(p),
     deductible: p.deductible,
     price: p.price,

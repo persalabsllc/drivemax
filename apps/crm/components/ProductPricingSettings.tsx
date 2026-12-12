@@ -15,6 +15,7 @@ import {
 } from "../lib/protection-pricing";
 import { protectionPlans, protectionDeductibles } from "../lib/protection";
 import { ProtectionCostSummary } from "./ProtectionCostSummary";
+import { gapCost, gapMaximumPrice, gapName } from "../lib/gap";
 import {
   protectionPlanIds,
   isMechanicalPlan,
@@ -132,6 +133,10 @@ function PricingEditor({
           </p>
         </div>
       </div>
+      <p className="ops-help">
+        <strong>{gapName}</strong> has a fixed dealer cost of {fullMoney(gapCost)}.
+        Set the selling price in F&amp;I from {fullMoney(gapCost)} to {fullMoney(gapMaximumPrice)}.
+      </p>
       <form
         onSubmit={(e) => {
           e.preventDefault();

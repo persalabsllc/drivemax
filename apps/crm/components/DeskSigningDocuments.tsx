@@ -60,8 +60,9 @@ export function DeskSigningDocuments({
         : "";
   const pack = recommendedPack(opportunity, quote);
   const driveMax = quote ? selectedProtectionProducts(quote) : [];
+  const selectedGap = quote?.values.products?.some((p) => p.gap_program);
   const outside = hasSelection
-    ? (quote.values.products ?? []).filter((p) => !p.protection_plan)
+    ? (quote.values.products ?? []).filter((p) => !p.protection_plan && !p.gap_program)
     : [];
   const showIssuing = open && !!quote && driveMax.length > 0;
   const issued = useMemo(
@@ -136,6 +137,7 @@ export function DeskSigningDocuments({
               </article>
               <article>
                 <h3>Product contracts</h3>
+                {selectedGap && <p>The Sold Pack includes the buyer’s separate GAP election and waiver.</p>}
                 {showIssuing && (
                   <ProtectionFromQuote
                     key={quote.id}
@@ -153,7 +155,7 @@ export function DeskSigningDocuments({
                     {outside.map((p) => customerFIProduct(p).name).join(", ")}.
                   </p>
                 )}
-                {!showIssuing && !issued.length && (
+                {!showIssuing && !issued.length && !selectedGap && (
                   <p>
                     {open && hasSelection && !driveMax.length && !outside.length
                       ? "No optional product contracts are needed for this selection."

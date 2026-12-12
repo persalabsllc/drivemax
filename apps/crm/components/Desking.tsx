@@ -57,6 +57,7 @@ import { VehicleFacts } from "./VehicleFields";
 import { DeskingProfit } from "./DeskingProfit";
 import { LenderFinance } from "./LenderFinance";
 import { FIProducts } from "./FIProducts";
+import { gapEligible } from "../lib/gap";
 import { ProtectionFromQuote } from "./ProtectionWorkspace";
 import type { Workspace } from "../lib/model";
 import type { ManagementRun } from "./ServiceWorkspace";
@@ -69,6 +70,7 @@ import {
   fiOptionValues,
   fiSelectionMatches,
   fiPresentationKey,
+  withoutGapMenu,
 } from "../lib/fi-menu";
 type DeskingProps = {
   inventory: InventoryVehicle[];
@@ -207,7 +209,32 @@ export function Desking({
     !readOnly && persistDraft,
   );
   const { draft, description, quickInventory } = recovery.data;
-  const setDraft = (draft: QuoteValues) => recovery.change({ draft });
+  function setDraft(next: QuoteValues) {
+    // Explicit financing changes can make GAP inapplicable on the deal and its offered menu.
+    if (gapEligible(draft) && !gapEligible(next)) {
+      const products = next.products ?? [];
+      const menu = next.fiMenu;
+      if (
+        products.some((p) => p.gap_program) ||
+        menu?.products.some((p) => p.gap_program)
+      ) {
+        if (!window.confirm(
+          "Changing the financing will remove GAP from this quote and its F&I menu. Continue?",
+        )) return;
+        if (next.products) {
+          const remaining = products.filter((p) => !p.gap_program);
+          next = {
+            ...next,
+            products: remaining,
+            serviceContract: productsTotal({ ...next, products: remaining }),
+          };
+        }
+        if (menu)
+          next = { ...next, fiMenu: { ...withoutGapMenu(menu), selected: null } };
+      }
+    }
+    recovery.change({ draft: next });
+  }
   const setDescription = (description: string) =>
     recovery.change({ description });
   if (onDraftReady) onDraftReady.current = recovery.clear;
@@ -472,8 +499,9 @@ export function Desking({
       )}
       {productsOpen && (
         <FIProducts
+          financing={values}
           pricing={pricing}
-          products={draft.products}
+          products={values.products}
           legacy={draft.serviceContract ?? 0}
           readOnly={readOnly}
           temporary={!!quick}

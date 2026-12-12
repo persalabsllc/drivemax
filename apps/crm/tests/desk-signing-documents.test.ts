@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { DeskSigningDocuments } from "../components/DeskSigningDocuments";
 import { demoWorkspace } from "../lib/demo";
 import { fiOptionValues, newFIMenu } from "../lib/fi-menu";
+import { newGapProduct } from "../lib/gap";
 import { defaultQuote, type Quote, type Workspace } from "../lib/model";
 import { productSchema } from "../lib/operations";
 import type { ProtectionContract } from "../lib/protection";
@@ -138,6 +139,18 @@ test("outside products route to the provider and a mismatched vehicle cannot ope
   assert.doesNotMatch(show(ws), /Prepare Sold Pack|print selection sheet/);
   ws.member.role = "sales";
   assert.equal(show(ws), "");
+});
+
+test("the agreed GAP election routes to the sold pack from both desking entry points", () => {
+  const { ws, agreed } = sample();
+  const gap = newGapProduct(crypto.randomUUID(), 48, 799);
+  const base = { ...agreed.values, mode: "finance" as const, financingSource: "drive-max" as const, months: 48 };
+  agreed.values = fiOptionValues(base, newFIMenu([gap]), 0);
+  assert.match(show(ws), /separate GAP election and waiver/);
+  agreed.values = { ...agreed.values, fiMenu: undefined };
+  assert.match(show(ws), /separate GAP election and waiver/);
+  agreed.values = fiOptionValues(base, newFIMenu([gap]), "declined");
+  assert.doesNotMatch(show(ws), /separate GAP election and waiver/);
 });
 
 test("installment printing appears separately for the agreed in-house deal and its closing snapshot", () => {

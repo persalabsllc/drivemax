@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { gapProgram } from "./gap";
 import {
   isMechanicalPlan,
   protectionPlanIds,
@@ -227,6 +228,7 @@ export function priceProduct(
   p: FIProduct,
   pricing?: ProductPricing,
 ): FIProduct {
+  if (p.gap_program === gapProgram) return p;
   const issued = pricing?.issued_costs?.[p.id];
   if (issued)
     return {

@@ -7,9 +7,18 @@ import {
 } from "./collection-feed-server";
 import { serviceAccount } from "./collections";
 import {
+  easyPayLedgerKey,
+  easyPayOffer,
+  type AuthorizationVersion,
+  type EasyPayAttempt,
+} from "./easy-pay";
+import {
   adjustmentsFor,
   cancelUnconfirmed,
   approvedAccount,
+  approvedRetries,
+  retryWaitHours,
+  stopDebitAuthority,
   CollectionCardError,
   confirmDebit,
   createDebit,
@@ -34,22 +43,25 @@ const cards = "dmcrm_collection_cards",
   attempts = "dmcrm_collection_card_attempts";
 type Actor = { org_id: string; user_id: string };
 type Card = CardIdentity & {
+  contract_id: string;
   status: string;
   session_id: string | null;
   customer_ref: string | null;
   method_ref: string | null;
   brand: string | null;
   cap_cents: number;
+  authorization_version: AuthorizationVersion;
 };
-type Attempt = AttemptIdentity & {
-  card_id: string;
-  intent_id: string | null;
-  status: string;
-  review_reason: string | null;
-  reviewed_at: string | null;
-  created_at: string;
-  created_by: string;
-};
+type Attempt = AttemptIdentity &
+  EasyPayAttempt & {
+    card_id: string;
+    intent_id: string | null;
+    status: string;
+    review_reason: string | null;
+    reviewed_at: string | null;
+    created_at: string;
+    created_by: string;
+  };
 function result<T>(r: { data: T; error: unknown }): T {
   if (r.error)
     throw new CollectionCardError(
@@ -117,42 +129,59 @@ const messageFor = (status: string) =>
       "Stripe is processing this debit. The ledger will update after capture.",
   })[status] || "Check payment status.";
 type Account = Awaited<ReturnType<typeof checkedAccount>>;
-function schedule(a: Account) {
+async function accountAttempts(org: string, sale: string): Promise<Attempt[]> {
+  const client = db();
+  const history: Attempt[] = [];
+  for (let start = 0; ; start += 500) {
+    const page = required(
+      await client
+        .from(attempts)
+        .select("*")
+        .match(orgSale(org, sale))
+        .order("attempt_on", { ascending: false })
+        .range(start, start + 499)
+        .returns<Attempt[]>(),
+    );
+    history.push(...page);
+    if (page.length < 500) return history;
+  }
+}
+function schedule(
+  a: Account,
+  org: string,
+  card: Card | null,
+  history: Attempt[],
+) {
   if (
     a.hold ||
     a.receipts.length ||
     a.cashDownCollected === null ||
     a.cashDownCollected !== a.contractCashDown
   )
-    throw new CollectionCardError(
-      "Reconcile the account hold, unclassified receipts and contract cash down first.",
-    );
-  const today = collectionToday(),
-    s = serviceAccount(a, today);
-  if (s.pastDue > 0 || s.dueToday <= 0)
-    throw new CollectionCardError(
-      "The authorization covers one scheduled installment on its due date. Arrange other payments directly with the buyer.",
-    );
-  const scheduled = s.installments.find((i) => i.dueDate === today);
-  if (!scheduled)
-    throw new CollectionCardError("This is not a scheduled due date.");
-  const amount = Math.round(100 * Math.min(s.dueToday, scheduled.scheduled));
-  if (amount < 50 || amount > 99999999)
-    throw new CollectionCardError(
-      "The remaining installment is outside Stripe’s supported debit amount.",
-    );
-  return { today, amount };
+    return {
+      offer: null,
+      reason:
+        "Reconcile the account hold, unclassified receipts and contract cash down first.",
+    };
+  if (card && card.contract_id !== a.contractId)
+    return {
+      offer: null,
+      reason: "This card authorization belongs to a different issued contract.",
+    };
+  const today = collectionToday();
+  return easyPayOffer(
+    serviceAccount(a, today),
+    today,
+    card,
+    history,
+    approvedRetries(org, card?.brand),
+  );
 }
 export async function cardSummary(org: string, sale: string) {
   const a = await checkedAccount(org, sale);
-  const [card, attemptRows, fileRows, cleanupRows] = await Promise.all([
+  const [card, recent, fileRows, cleanupRows] = await Promise.all([
     activeCard(org, sale),
-    db()
-      .from(attempts)
-      .select("id,status,due_on,amount_cents,review_reason,reviewed_at")
-      .match(orgSale(org, sale))
-      .order("due_on", { ascending: false })
-      .limit(5),
+    accountAttempts(org, sale),
     db()
       .from("dmcrm_deal_files")
       .select("id,name,document_date")
@@ -166,22 +195,38 @@ export async function cardSummary(org: string, sale: string) {
       .is("detached_at", null)
       .limit(1),
   ]);
-  const recent = required(attemptRows);
-  const history = recent.map((v) => ({
+  const availability = schedule(a, org, card, recent);
+  const history = recent.slice(0, 10).map((v) => ({
     id: v.id,
     status: v.status,
     due: v.due_on,
+    attemptedOn: v.attempt_on,
     amountCents: v.amount_cents,
     message:
       v.review_reason && !v.reviewed_at
         ? v.review_reason
-        : messageFor(v.status),
+        : v.status === "declined" &&
+            v.retry_after &&
+            card?.authorization_version === "easy_pay_v2" &&
+            card.id === v.card_id
+          ? "Debit declined. Check Payments due for current retry eligibility."
+          : messageFor(v.status),
   }));
   return {
     approved: !!approvedAccount(org),
+    retryApproved: approvedRetries(org, card?.brand ?? undefined),
+    offer: a.cardPending ? null : availability.offer,
+    blockedReason: a.cardPending
+      ? "Review pending card activity."
+      : availability.reason,
     vaultPending: required(cleanupRows).length > 0,
     card: card
-      ? { status: card.status, brand: card.brand, last4: card.signed_last4 }
+      ? {
+          status: card.status,
+          brand: card.brand,
+          last4: card.signed_last4,
+          authorizationVersion: card.authorization_version,
+        }
       : null,
     files: required(fileRows),
     history,
@@ -196,6 +241,10 @@ export const cardCommand = z.discriminatedUnion("action", [
       fileId: z.uuid(),
       last4: z.string().regex(/^\d{4}$/),
       signedAndCopied: z.literal(true),
+      authorizationVersion: z
+        .enum(["scheduled_v1", "easy_pay_v2"])
+        .default("scheduled_v1"),
+      signedEasyPayRetryTerms: z.literal(true).optional(),
     })
     .strict(),
   z
@@ -203,6 +252,7 @@ export const cardCommand = z.discriminatedUnion("action", [
       action: z.literal("charge"),
       accountId: z.uuid(),
       dueDate: z.iso.date(),
+      attemptDate: z.iso.date().optional(),
       amountCents: z.number().int().min(50).max(99999999),
       revision: z.string().min(1).max(160),
     })
@@ -340,16 +390,30 @@ async function applyIntent(a: Attempt, c: Card, p: CollectionIntent) {
   );
   if (state.status === "unconfirmed") return { message: messageFor(a.status) };
   const effective = state.status === "paid" ? easternDate(state.paidAt) : null;
+  const wait =
+    state.status === "declined"
+      ? retryWaitHours(p, { ...c, method_ref: c.method_ref })
+      : null;
   result(
-    await db().rpc("dmcrm_finish_collection_debit", {
+    await db().rpc("dmcrm_finish_easy_pay", {
       p_org: a.org_id,
       p_attempt: a.id,
       p_intent: p.id,
       p_status: state.status,
       p_effective: effective,
+      p_wait_hours: wait,
+      p_stop:
+        ["declined", "action"].includes(state.status) && stopDebitAuthority(p),
     }),
   );
-  return { message: messageFor(state.status) };
+  return {
+    message:
+      wait &&
+      c.authorization_version === "easy_pay_v2" &&
+      approvedRetries(c.org_id, c.brand)
+        ? "Debit declined. Check Payments due after the issuer’s waiting period for any eligible Easy Pay retry."
+        : messageFor(state.status),
+  };
 }
 async function settle(a: Attempt) {
   const c = await getCard(a.org_id, a.card_id);
@@ -382,42 +446,71 @@ async function cancelReservation(a: Attempt) {
 async function charge(
   actor: Actor,
   acct: Account,
-  shown: { dueDate: string; amountCents: number; revision: string },
+  shown: {
+    dueDate: string;
+    attemptDate?: string;
+    amountCents: number;
+    revision: string;
+  },
 ) {
-  const scope = orgSale(actor.org_id, acct.id),
-    { today, amount } = schedule(acct);
+  const today = collectionToday();
+  const [c, history] = await Promise.all([
+    activeCard(actor.org_id, acct.id),
+    accountAttempts(actor.org_id, acct.id),
+  ]);
+  if (!c || c.status !== "active" || !c.method_ref || !c.customer_ref)
+    throw new CollectionCardError(
+      "Enroll the buyer’s authorized debit card first.",
+    );
+  const prev = history.find((a) => a.attempt_on === today) ?? null;
   if (
-    shown.dueDate !== today ||
-    shown.amountCents !== amount ||
-    shown.revision !== acct.revision
+    shown.revision !== acct.revision ||
+    (shown.attemptDate ?? shown.dueDate) !== today
   )
     throw new CollectionCardError(
-      "The installment has changed. Refresh and review the current amount before charging.",
+      "The installment has changed. Refresh and review its amount and date.",
     );
-  const prev: Attempt | null = result(
-    await db()
-      .from(attempts)
-      .select("*")
-      .match({ ...scope, due_on: today })
-      .maybeSingle(),
-  );
+  if (
+    prev &&
+    (prev.due_on !== shown.dueDate ||
+      prev.amount_cents !== shown.amountCents ||
+      prev.card_id !== c.id)
+  )
+    throw new CollectionCardError(
+      "Today’s attempt differs from the installment shown. Refresh Collections.",
+    );
   if (prev && prev.status !== "reserved") return settle(prev);
   if (!prev && acct.cardPending)
     throw new CollectionCardError(
       "A previous debit or adjustment needs reconciliation.",
     );
-  const c = await activeCard(actor.org_id, acct.id);
-  if (!c || c.status !== "active" || !c.method_ref || !c.customer_ref)
+  const { offer, reason } = schedule(
+    acct,
+    actor.org_id,
+    c,
+    prev ? history.filter((x) => x.id !== prev.id) : history,
+  );
+  if (
+    !offer ||
+    offer.dueDate !== shown.dueDate ||
+    offer.amountCents !== shown.amountCents
+  ) {
+    if (prev) await cancelReservation(prev);
     throw new CollectionCardError(
-      "Enroll the buyer’s authorized debit card first.",
-    );
-  await allowed(actor.org_id, c);
-  if (prev && (c.id !== prev.card_id || amount !== prev.amount_cents)) {
-    await cancelReservation(prev);
-    throw new CollectionCardError(
-      "The original installment or authorization changed. Arrange payment with the buyer.",
+      reason || "Refresh and review the unpaid installment before charging.",
     );
   }
+  const original = offer.retry
+    ? history.find(
+        (x) => x.due_on === offer.dueDate && x.attempt_on === offer.dueDate,
+      )
+    : null;
+  if (offer.retry && !original?.intent_id)
+    throw new CollectionCardError(
+      "Verify the original declined Stripe installment before retrying.",
+    );
+  const amount = offer.amountCents;
+  await allowed(actor.org_id, c);
   if (
     amount > c.cap_cents ||
     !eligibleMethod(c, c.customer_ref, await methodFromStripe(c.method_ref))
@@ -428,18 +521,26 @@ async function charge(
   const id =
     prev?.id ||
     result(
-      await db().rpc("dmcrm_reserve_collection_debit", {
+      await db().rpc("dmcrm_reserve_easy_pay", {
         p_org: actor.org_id,
         p_sale: acct.id,
         p_actor: actor.user_id,
         p_card: c.id,
-        p_due: today,
+        p_due: offer.dueDate,
+        p_attempt_day: today,
+        p_ledger_key: easyPayLedgerKey(serviceAccount(acct, today)),
         p_amount: amount,
         p_revision: acct.revision,
       }),
     );
   const a = prev || (await getAttempt(actor.org_id, id));
-  const p = await createDebit(a, c.customer_ref, c.method_ref, c.brand!);
+  const p = await createDebit(
+    a,
+    c.customer_ref,
+    c.method_ref,
+    c.brand!,
+    original?.intent_id ?? undefined,
+  );
   if (
     inspectDebit(
       a,
@@ -456,7 +557,16 @@ async function charge(
       p_revision: acct.revision,
     }),
   );
-  if (!claimed) return settle(await getAttempt(actor.org_id, id));
+  if (!claimed) {
+    const current = await getAttempt(actor.org_id, id);
+    if (current.status === "reserved") {
+      await cancelReservation(current);
+      throw new CollectionCardError(
+        "The authorization is no longer available. No debit was initiated.",
+      );
+    }
+    return settle(current);
+  }
   return applyIntent(
     { ...a, intent_id: p.id, status: "submitted" },
     c,
@@ -504,8 +614,16 @@ export async function runCardCommand(
         "Resolve the account hold before enrollment.",
       );
     const id = await allowed(actor.org_id);
-    const consent = result(
-      await db().rpc("dmcrm_create_collection_consent", {
+    const easyPay = cmd.authorizationVersion === "easy_pay_v2";
+    if (easyPay && !cmd.signedEasyPayRetryTerms)
+      throw new CollectionCardError(
+        "Verify the buyer signed the EP-2 Easy Pay retry authorization and received a copy.",
+      );
+    const saved = await db().rpc(
+      easyPay
+        ? "dmcrm_create_easy_pay_consent"
+        : "dmcrm_create_collection_consent",
+      {
         p_org: actor.org_id,
         p_sale: a.id,
         p_actor: actor.user_id,
@@ -517,9 +635,13 @@ export async function runCardCommand(
         p_processor: id,
         p_live: processorLive(),
         p_revision: a.revision,
-      }),
+      },
     );
-    return startSetup(await getCard(actor.org_id, consent), origin);
+    if (saved.error?.code === "22023" && easyPay)
+      throw new CollectionCardError(
+        "This contract’s terms need review before Easy Pay enrollment.",
+      );
+    return startSetup(await getCard(actor.org_id, result(saved)), origin);
   }
   if (cmd.action === "continue") {
     if (!c || c.status !== "setup")
@@ -559,7 +681,7 @@ export async function runCardCommand(
     const t = pending[0];
     if (
       t.status === "reserved" &&
-      (t.due_on !== collectionToday() ||
+      (t.attempt_on !== collectionToday() ||
         c?.status !== "active" ||
         a.hold ||
         a.receipts.length > 0 ||

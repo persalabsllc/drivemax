@@ -1,5 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
+import { collectionDate } from "./collection-format";
+import type { AuthorizationVersion, DebitOffer } from "../lib/easy-pay";
 
 type Props = {
   accountId: string;
@@ -9,12 +11,19 @@ type Props = {
 type CardView = {
   approved: boolean;
   vaultPending: boolean;
-  card: { status: string; brand: string | null; last4: string } | null;
+  retryApproved: boolean;
+  card: {
+    status: string;
+    brand: string | null;
+    last4: string;
+    authorizationVersion: AuthorizationVersion;
+  } | null;
   files: { id: string; name: string; document_date: string }[];
   history: {
     id: string;
     status: string;
     due: string;
+    attemptedOn: string;
     amountCents: number;
     message: string;
   }[];
@@ -47,14 +56,15 @@ export function CollectionsChargeButton({
   onChanged,
   amountCents,
   dueDate,
+  attemptDate,
+  retry,
   revision,
   disabledReason,
-}: Props & {
-  amountCents: number;
-  dueDate: string;
-  revision: string;
-  disabledReason?: string;
-}) {
+}: Props &
+  DebitOffer & {
+    revision: string;
+    disabledReason?: string;
+  }) {
   const [working, setWorking] = useState(false),
     [message, setMessage] = useState("");
   async function run() {
@@ -65,6 +75,7 @@ export function CollectionsChargeButton({
       const r = await send(accountId, "charge", {
         amountCents,
         dueDate,
+        attemptDate,
         revision,
       });
       setMessage(r.message);
@@ -85,8 +96,9 @@ export function CollectionsChargeButton({
       >
         {working
           ? "Checking payment…"
-          : `Charge stored card · ${(amountCents / 100).toLocaleString("en-US", { style: "currency", currency: "USD" })}`}
+          : `${retry ? "Retry stored card" : "Charge stored card"} · ${(amountCents / 100).toLocaleString("en-US", { style: "currency", currency: "USD" })}`}
       </button>
+      {retry && <small>Installment due {collectionDate(dueDate)}</small>}
       {message && <div role="status">{message}</div>}
     </div>
   );
@@ -97,12 +109,14 @@ export function CollectionsCardControls({ accountId, demo, onChanged }: Props) {
     [busy, setBusy] = useState(false);
   const [file, setFile] = useState(""),
     [last4, setLast4] = useState(""),
+    [version, setVersion] = useState<AuthorizationVersion | "">(""),
     [signed, setSigned] = useState(false),
     [url, setUrl] = useState("");
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     setData(null);
     setFile("");
+    setVersion("");
     setLast4("");
     setSigned(false);
     setUrl("");
@@ -171,7 +185,9 @@ export function CollectionsCardControls({ accountId, demo, onChanged }: Props) {
                       saved, US-issued debit cards and staff-initiated
                       off-session PaymentIntents. Which card networks are
                       approved, and how should the account apply the required
-                      merchant category and debt-repayment indicator?
+                      merchant category and debt-repayment indicator? Please
+                      also confirm which networks permit staff to retry a
+                      declined installment and what timing and limits apply.
                     </p>
                   </details>
                 </div>
@@ -185,7 +201,22 @@ export function CollectionsCardControls({ accountId, demo, onChanged }: Props) {
               {data.card && (
                 <p>
                   {pending ? "Setup pending" : data.card.brand || "Debit card"}{" "}
-                  ···· {data.card.last4}
+                  ···· {data.card.last4} ·{" "}
+                  {data.card.authorizationVersion === "easy_pay_v2"
+                    ? "Easy Pay (EP-2)"
+                    : "Original authorization · due-date only"}
+                </p>
+              )}
+              {data.card?.authorizationVersion === "scheduled_v1" && (
+                <p>
+                  To add retries, have the buyer sign the Easy Pay form marked
+                  EP-2, then revoke this authorization and enroll the new one.
+                </p>
+              )}
+              {data.approved && !data.retryApproved && (
+                <p>
+                  Retry processing requires separate approval for the card
+                  network. Eligible due-date payments remain available.
                 </p>
               )}
               {!data.card && data.approved && (
@@ -193,8 +224,13 @@ export function CollectionsCardControls({ accountId, demo, onChanged }: Props) {
                   <label>
                     Signed debit authorization{" "}
                     <select
+                      aria-label="Signed debit authorization"
                       value={file}
-                      onChange={(e) => setFile(e.target.value)}
+                      onChange={(e) => {
+                        setFile(e.target.value);
+                        setVersion("");
+                        setSigned(false);
+                      }}
                     >
                       <option value="">Select a signed deal document</option>
                       {data.files.map((f) => (
@@ -211,12 +247,35 @@ export function CollectionsCardControls({ accountId, demo, onChanged }: Props) {
                     </p>
                   )}
                   <label>
+                    Form signed by buyer
+                    <select
+                      aria-label="Form signed by buyer"
+                      value={version}
+                      disabled={!file}
+                      onChange={(e) => {
+                        setVersion(e.target.value as AuthorizationVersion | "");
+                        setSigned(false);
+                      }}
+                    >
+                      <option value="">
+                        Select the version on the signed copy
+                      </option>
+                      <option value="scheduled_v1">
+                        Original optional debit authorization · due-date only
+                      </option>
+                      <option value="easy_pay_v2">
+                        Easy Pay debit card authorization · EP-2
+                      </option>
+                    </select>
+                  </label>
+                  <label>
                     Last four digits on the authorization{" "}
                     <input
                       value={last4}
-                      onChange={(e) =>
-                        setLast4(e.target.value.replace(/\D/g, "").slice(0, 4))
-                      }
+                      onChange={(e) => {
+                        setLast4(e.target.value.replace(/\D/g, "").slice(0, 4));
+                        setSigned(false);
+                      }}
                       inputMode="numeric"
                       maxLength={4}
                       autoComplete="off"
@@ -226,20 +285,27 @@ export function CollectionsCardControls({ accountId, demo, onChanged }: Props) {
                     <input
                       type="checkbox"
                       checked={signed}
+                      disabled={!file || !version || last4.length !== 4}
                       onChange={(e) => setSigned(e.target.checked)}
                     />{" "}
-                    I verified the buyer signed the optional debit
-                    authorization, including the payment range, and received a
-                    completed copy.
+                    {version === "easy_pay_v2"
+                      ? "I verified that this signed document is marked EP-2, the buyer chose Easy Pay and authorized the retry terms for this card, and the buyer received a completed copy."
+                      : "I verified the buyer enrolled on the signed due-date authorization for this card and received a completed copy."}
                   </label>
                   <button
                     type="button"
-                    disabled={busy || !signed || !file || last4.length !== 4}
+                    disabled={
+                      busy || !signed || !file || !version || last4.length !== 4
+                    }
                     onClick={() =>
                       run("enroll", {
                         fileId: file,
                         last4,
                         signedAndCopied: true,
+                        authorizationVersion: version,
+                        ...(version === "easy_pay_v2"
+                          ? { signedEasyPayRetryTerms: true }
+                          : {}),
                       })
                     }
                   >
@@ -278,7 +344,11 @@ export function CollectionsCardControls({ accountId, demo, onChanged }: Props) {
                 <ul>
                   {data.history.map((h) => (
                     <li key={h.id}>
-                      {h.due} ·{" "}
+                      {collectionDate(h.attemptedOn || h.due)}
+                      {h.attemptedOn && h.attemptedOn !== h.due
+                        ? ` · retry for ${collectionDate(h.due)}`
+                        : ""}{" "}
+                      ·{" "}
                       {(h.amountCents / 100).toLocaleString("en-US", {
                         style: "currency",
                         currency: "USD",

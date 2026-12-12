@@ -4,6 +4,9 @@ import {
   approvedAccount,
   eligibleMethod,
   inspectDebit,
+  approvedRetries,
+  retryWaitHours,
+  stopDebitAuthority,
   type CollectionIntent,
   type DebitMethod,
 } from "../lib/collection-processor";
@@ -93,6 +96,12 @@ test("repayment approval binds the dealership, environment, actual credential mo
   process.env.STRIPE_COLLECTIONS_DEBIT_NETWORKS = "visa";
   assert.equal(approvedAccount("org"), c.processor_account);
   assert.equal(approvedAccount("another-org"), null);
+  delete process.env.STRIPE_COLLECTIONS_RETRY_NETWORKS;
+  assert.equal(approvedRetries("org", "visa"), false);
+  process.env.STRIPE_COLLECTIONS_RETRY_NETWORKS = "visa,mastercard";
+  assert.equal(approvedRetries("org", "visa"), true);
+  assert.equal(approvedRetries("other", "visa"), false);
+  assert.equal(approvedRetries("org", "mastercard"), false);
   process.env.VERCEL_ENV = "production";
   assert.equal(approvedAccount("org"), null);
   assert.equal(eligibleMethod(c, c.customer_ref, pm), true);
@@ -188,4 +197,100 @@ test("only a matched US-dollar captured debit posts; failure and SCA are termina
     }).status,
     "processing",
   );
+});
+
+test("Easy Pay retry requires an explicit temporary issuer decline bound to the debit, and observes longer network waits", () => {
+  const failed: CollectionIntent = {
+    ...p,
+    status: "requires_payment_method",
+    amount_received: 0,
+    last_payment_error: {
+      code: "card_declined",
+      decline_code: "insufficient_funds",
+      advice_code: "try_again_later",
+    },
+    latest_charge: {
+      ...p.latest_charge!,
+      paid: false,
+      captured: false,
+      amount_captured: 0,
+      outcome: {
+        type: "issuer_declined",
+        network_status: "declined_by_network",
+        network_decline_code: "51",
+      },
+    },
+  };
+  assert.equal(retryWaitHours(failed, c), 24);
+  const err = failed.last_payment_error!;
+  for (const invalid of [
+    { ...failed, latest_charge: null },
+    { ...failed, last_payment_error: { ...err, advice_code: null } },
+    { ...failed, last_payment_error: { ...err, decline_code: "lost_card" } },
+    { ...failed, last_payment_error: { ...err, network_decline_code: "41" } },
+    {
+      ...failed,
+      latest_charge: {
+        ...failed.latest_charge!,
+        payment_method: "pm_replaced",
+      },
+    },
+    {
+      ...failed,
+      latest_charge: {
+        ...failed.latest_charge!,
+        outcome: {
+          ...failed.latest_charge!.outcome!,
+          advice_code: "do_not_try_again",
+        },
+      },
+    },
+  ])
+    assert.equal(retryWaitHours(invalid, c), null);
+  const changeMAC = (code: string | null): CollectionIntent => ({
+    ...failed,
+    latest_charge: {
+      ...failed.latest_charge!,
+      payment_method_details: {
+        type: "card",
+        card: {
+          funding: "debit",
+          last4: c.signed_last4,
+          network: "mastercard",
+        },
+      },
+      outcome: { ...failed.latest_charge!.outcome!, network_advice_code: code },
+    },
+  });
+  for (const [code, hours] of Object.entries({
+    "02": 24,
+    "24": 24,
+    "25": 24,
+    "26": 48,
+    "27": 96,
+    "28": 144,
+    "29": 192,
+    "30": 240,
+    "03": null,
+    "21": null,
+    "99": null,
+  })) {
+    assert.equal(
+      retryWaitHours(changeMAC(code), { ...c, brand: "mastercard" }),
+      hours,
+    );
+  }
+  assert.equal(
+    retryWaitHours(changeMAC(null), { ...c, brand: "mastercard" }),
+    null,
+  );
+  assert.equal(stopDebitAuthority(changeMAC("21")), true);
+  assert.equal(
+    stopDebitAuthority({
+      ...failed,
+      last_payment_error: { ...err, network_decline_code: "R1" },
+    }),
+    true,
+  );
+  assert.equal(stopDebitAuthority(failed), false);
 });

@@ -38,6 +38,20 @@ export function approvedAccount(org: string) {
     : null;
 }
 
+// Stripe must approve this merchant's specific debt-resubmission routing and
+// MIT linkage for a new off-session PaymentIntent before enabling a network.
+export function approvedRetries(org: string, network?: string | null) {
+  if (!approvedAccount(org)) return false;
+  const active = (process.env.STRIPE_COLLECTIONS_RETRY_NETWORKS || "")
+    .toLowerCase()
+    .split(",")
+    .map((v) => v.trim())
+    .filter((v) => approvedNetworks().includes(v));
+  return network === undefined
+    ? active.length > 0
+    : !!network && active.includes(network);
+}
+
 async function stripe<T>(
   path: string,
   schema: z.ZodType<T>,
@@ -224,6 +238,16 @@ export async function loadSetup(id: string) {
 const charge = z.object({
   id: z.string(),
   created: z.number().int(),
+  outcome: z
+    .object({
+      type: z.string(),
+      network_status: z.string().nullish(),
+      reason: z.string().nullish(),
+      network_decline_code: z.string().nullish(),
+      network_advice_code: z.string().nullish(),
+      advice_code: z.string().nullish(),
+    })
+    .nullish(),
   payment_intent: z.string(),
   amount_captured: z.number().int(),
   currency: z.string(),
@@ -254,7 +278,13 @@ const intent = z.object({
   capture_method: z.string(),
   metadata: z.record(z.string(), z.string()),
   last_payment_error: z
-    .object({ code: z.string().nullish(), decline_code: z.string().nullish() })
+    .object({
+      code: z.string().nullish(),
+      decline_code: z.string().nullish(),
+      advice_code: z.string().nullish(),
+      network_advice_code: z.string().nullish(),
+      network_decline_code: z.string().nullish(),
+    })
     .nullish(),
   latest_charge: charge.nullable(),
 });
@@ -271,6 +301,7 @@ export async function createDebit(
   customer: string,
   method: string,
   network: string,
+  originalIntent?: string,
 ) {
   return stripe(
     "payment_intents",
@@ -285,6 +316,9 @@ export async function createDebit(
       capture_method: "automatic",
       confirmation_method: "manual",
       "metadata[collection_attempt]": a.id,
+      ...(originalIntent
+        ? { "metadata[original_collection_intent]": originalIntent }
+        : {}),
       "metadata[organization]": a.org_id,
       "metadata[sale]": a.sale_id,
       description: "Drive Max vehicle retail installment repayment",
@@ -314,6 +348,93 @@ export async function confirmDebit(id: string, attempt: string) {
   } catch {
     return loadDebit(id);
   }
+}
+// Stripe's explicit retry advice must agree with a network-declined NSF
+// authorization on this exact debit card. Unrecognized or competing advice
+// requires customer contact. Mastercard MACs 24–30 carry specific waits.
+export function retryWaitHours(
+  p: CollectionIntent,
+  card: { method_ref: string; brand: string | null; signed_last4: string },
+): number | null {
+  const failure = p.last_payment_error,
+    latest = p.latest_charge,
+    outcome = latest?.outcome;
+  if (
+    !latest ||
+    !outcome ||
+    !failure ||
+    failure.code !== "card_declined" ||
+    failure.decline_code !== "insufficient_funds" ||
+    latest.payment_intent !== p.id ||
+    latest.payment_method !== card.method_ref ||
+    latest.livemode !== p.livemode ||
+    latest.paid ||
+    latest.captured ||
+    latest.amount_captured !== 0 ||
+    latest.currency !== "usd" ||
+    latest.payment_method_details.type !== "card" ||
+    latest.payment_method_details.card?.funding !== "debit" ||
+    latest.payment_method_details.card.network !== card.brand ||
+    latest.payment_method_details.card.last4 !== card.signed_last4 ||
+    outcome.type !== "issuer_declined" ||
+    outcome.network_status !== "declined_by_network" ||
+    (outcome.reason && outcome.reason !== "insufficient_funds")
+  )
+    return null;
+  const suggestions = [outcome.advice_code, failure.advice_code].filter(
+    (v) => v != null,
+  );
+  if (!suggestions.length || suggestions.some((v) => v !== "try_again_later"))
+    return null;
+  const rawDeclines = [
+    outcome.network_decline_code,
+    failure.network_decline_code,
+  ].filter((v) => v != null);
+  if (rawDeclines.some((v) => v !== "51")) return null;
+  const rawAdvice = [
+    outcome.network_advice_code,
+    failure.network_advice_code,
+  ].filter((v) => v != null);
+  if (!rawAdvice.length) return card.brand === "visa" ? 24 : null;
+  if (card.brand !== "mastercard" || new Set(rawAdvice).size !== 1) return null;
+  const waits: Record<string, number> = {
+    "02": 24,
+    "24": 24,
+    "25": 24,
+    "26": 48,
+    "27": 96,
+    "28": 144,
+    "29": 192,
+    "30": 240,
+  };
+  return waits[rawAdvice[0]!] ?? null;
+}
+export function stopDebitAuthority(p: CollectionIntent) {
+  const error = p.last_payment_error,
+    outcome = p.latest_charge?.outcome;
+  const stopReasons = [
+    "revocation_of_authorization",
+    "revocation_of_all_authorizations",
+    "stop_payment_order",
+    "lost_card",
+    "stolen_card",
+    "pickup_card",
+    "expired_card",
+    "invalid_account",
+    "restricted_card",
+    "card_not_supported",
+  ];
+  const advice = [error?.network_advice_code, outcome?.network_advice_code];
+  const raw = [error?.network_decline_code, outcome?.network_decline_code];
+  return (
+    [error?.decline_code, outcome?.reason].some(
+      (x) => x && stopReasons.includes(x),
+    ) ||
+    advice.includes("21") ||
+    raw.some(
+      (x) => x && ["R0", "R1", "R3", "41", "43"].includes(x.toUpperCase()),
+    )
+  );
 }
 export function inspectDebit(
   a: AttemptIdentity,

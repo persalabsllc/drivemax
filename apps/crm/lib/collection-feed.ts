@@ -1,3 +1,4 @@
+import type { DebitOffer } from "./easy-pay";
 import type {
   CollectionAccount,
   CollectionEntry,
@@ -27,6 +28,8 @@ export type PortfolioAccount = CollectionAccount & {
   hold: string | null;
   manualHold: string | null;
   cardPending: boolean;
+  debitAction?: DebitOffer | null;
+  debitMessage?: string;
   revision: string;
   receipts: CollectionReceipt[];
   classifiedReceipts: (CollectionReceipt & {

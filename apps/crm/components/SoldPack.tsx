@@ -865,9 +865,9 @@ export function SoldPack({
         <section className="print-preflight">
           <h3>Drive Max financing forms</h3>
           <p>
-            The signing packet includes the optional debit card authorization
-            and vehicle recovery acknowledgment. Leave the separate appointment
-            page unsigned until a voluntary handoff is arranged after default.
+            Give each buyer the optional Easy Pay debit form and the required
+            property-access authorization for vehicle recovery. Leave the appointment
+            page unsigned unless the buyer arranges a voluntary handoff after default.
           </p>
           <button
             className="btn small"

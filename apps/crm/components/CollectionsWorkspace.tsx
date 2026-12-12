@@ -70,6 +70,7 @@ function FinancedAccounts({
       (filter === "all" ||
         (filter === "past" && balance.daysPastDue > 0 && balance.due > 0) ||
         (filter === "today" && balance.dueToday > 0) ||
+        (filter === "retry" && account.debitAction?.retry) ||
         (filter === "current" && balance.status === "current") ||
         (filter === "hold" && account.hold) ||
         (filter === "paid" && balance.status === "paid"))
@@ -83,7 +84,7 @@ function FinancedAccounts({
           <h3>{title}</h3>
           <p>
             {queue
-              ? "Charge one authorized debit installment on its due date. Open past-due accounts to arrange payment."
+              ? "Charge a scheduled installment or retry a declined Easy Pay installment when eligible."
               : "Drive Max retail installment accounts, including paid-off contracts."}
           </p>
         </div>
@@ -107,6 +108,7 @@ function FinancedAccounts({
           <select value={filter} onChange={(e) => setFilter(e.target.value)}>
             <option value="all">{queue ? "All due" : "All accounts"}</option>
             <option value="today">Due today</option>
+            {queue && <option value="retry">Eligible retries</option>}
             <option value="past">Past due</option>
             <option value="hold">On hold</option>
             {!queue && (
@@ -257,31 +259,26 @@ function QueueAction({
         Review cash down
       </button>
     );
-  if (balance.pastDue > 0 || balance.dueToday <= 0)
-    return (
-      <button className="col-link" onClick={() => onOpen(account.id)}>
-        Arrange payment
-      </button>
-    );
-  if (approved === false)
+  if (!approved)
     return <span className="col-sub">Stripe approval pending</span>;
-  const scheduled =
-    balance.installments.find(
-      (installment) => installment.dueDate === balance.asOf,
-    )?.scheduled ?? 0;
-  const amountCents = Math.round(100 * Math.min(balance.dueToday, scheduled));
-  if (amountCents < 50 || amountCents > 99999999)
+  const offer = account.debitAction;
+  if (!offer || offer.attemptDate !== balance.asOf)
     return (
-      <button className="col-link" onClick={() => onOpen(account.id)}>
-        Arrange payment
-      </button>
+      <div>
+        {account.debitMessage && <small>{account.debitMessage}</small>}
+        <button className="col-link" onClick={() => onOpen(account.id)}>
+          View account
+        </button>
+      </div>
     );
   return (
     <fieldset className="col-charge" disabled={disabled}>
       <CollectionsChargeButton
         accountId={account.id}
-        amountCents={amountCents}
-        dueDate={balance.asOf}
+        amountCents={offer.amountCents}
+        dueDate={offer.dueDate}
+        attemptDate={offer.attemptDate}
+        retry={offer.retry}
         revision={account.revision}
         demo={demo}
         onChanged={(message) =>

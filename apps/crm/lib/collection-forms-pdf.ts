@@ -1,6 +1,7 @@
 import { PDFDocument, PrintScaling } from "pdf-lib";
 import { createContractPages, type FontBytes } from "./retail-installment-pdf";
 import type { CollectionFormTerms } from "./collection-forms";
+import { maxEasyPayRetries } from "./easy-pay-terms";
 
 const money = (amount: number) =>
   amount.toLocaleString("en-US", { style: "currency", currency: "USD" });
@@ -43,12 +44,12 @@ export async function buildCollectionFormsPdf(
     p.reserve(34);
     p.paragraph(text, true, 12, 3);
   };
-  p.section("Optional debit card authorization");
+  p.section("Easy Pay debit card authorization");
   identity();
   body(
-    "I may pay another way. My financing, contract terms and right to pay in person by cash are the same whether I enroll, decline or later cancel. Only a buyer named above who owns the eligible debit card may authorize these payments.",
+    "Easy Pay is voluntary. I may pay cash in person or use another agreed method. My financing terms stay the same if I enroll, decline or cancel.",
   );
-  heading("When and how much");
+  heading("My installment schedule");
   if (t.regularCount) {
     body(
       t.regularCount +
@@ -63,7 +64,7 @@ export async function buildCollectionFormsPdf(
         money(t.finalPayment) +
         " on " +
         date(t.finalDueDate) +
-        ". The monthly date is the same numbered day as the first due date, or the last day of a shorter month.",
+        ". Monthly payments fall on that numbered day or the last day of a shorter month.",
     );
   } else {
     body(
@@ -75,18 +76,25 @@ export async function buildCollectionFormsPdf(
     );
   }
   body(
-    "If I enroll, Drive Max may securely save my debit card with its payment processor and initiate one charge on each scheduled due date for that installment's unpaid amount. The permitted range is $0.01 up to the amount shown above for that date. A paid installment is skipped. Authority ends on revocation, payoff or the last scheduled date, whichever comes first. This authority excludes fees, past-due catch-up amounts, payoff charges and repeat attempts after a decline. A replacement card or revised schedule requires new authorization.",
+    "If I enroll, Drive Max Used Cars LLC may save my card with its processor. On the due date it may charge the unpaid installment, from $0.01 up to its scheduled amount. Easy Pay skips paid installments and excludes fees, other overdue installments and payoff charges.",
   );
-  heading("Choose one before signing");
+  heading("If a debit is declined");
+  body(
+    `After a temporary decline on the due date, Drive Max may retry the same amount starting the next day and on later days, up to ${maxEasyPayRetries} retries for that installment. Attempts are limited to once per day, at least 24 hours apart, and only when the card issuer and processor permit. A longer wait may apply.`,
+  );
+  body(
+    "Retries stop upon payment, a change in the installment amount owed, cancellation or a stop instruction. All retries must occur before the next installment date, if any, and before day 30 after the original due date. This applies to the final installment too. A new card or revised schedule requires new authorization.",
+  );
+  heading("Choose one and sign • Form EP-2");
   p.choice(
-    "Enroll me. I authorize the debits described above. I have the right to written notice of the amount and date at least 10 days before a varying debit. I choose notice only for amounts outside the range above. Drive Max must obtain a new authorization before charging outside that range.",
+    "Enroll me in Easy Pay. I am the first buyer listed above and own this U.S.-issued debit card. I authorize the scheduled charges and retries above. I have the right to written notice of the amount and date at least 10 days before a varying debit. I choose notice only for amounts outside the stated range. Such a debit also requires my new authorization.",
   );
   p.choice(
-    "I prefer another payment method or advance notice of each varying debit. I do not authorize stored-card charges under this form.",
+    "I decline Easy Pay. I prefer another method or advance notice of each varying debit.",
   );
   heading("How to cancel or stop payment");
   body(
-    "I can revoke at any time by phone, mail or in person using the contact below. Drive Max will stop initiating debits once it receives my revocation. I may also stop a scheduled debit by notifying my bank orally or in writing at least three business days before its date. My bank may require written confirmation within 14 days. I remain responsible for payments due under my contract.",
+    "I may cancel at any time by phone, mail or in person. On receipt, Drive Max stops new debits and retries. To stop a scheduled debit, I can also tell my bank orally or in writing at least three business days beforehand. My bank may require written confirmation within 14 days. I still owe my contract payments.",
   );
   body(contact);
   body(
@@ -94,29 +102,35 @@ export async function buildCollectionFormsPdf(
   );
   p.signatureLine("Cardholder signature");
   body(
-    "Dealer initials ________  I gave the signer a completed copy. File the signed copy with this deal. Enter card details only on the processor's secure page.",
+    "Dealer initials ________  I gave the signer a completed copy of EP-2.",
   );
-  p.section("Vehicle recovery and meeting arrangements");
+  p.section("Permission to enter property for vehicle recovery");
   identity();
+  heading("Required for Drive Max financing");
   body(
-    "After a default under the signed retail installment contract, Drive Max may seek possession of the vehicle through court proceedings or, where lawful, by peaceful recovery. Drive Max must honor applicable notices, bankruptcy stays and any court order required by servicemember protections. Signing this form cannot waive those protections.",
+    "By signing, I give Drive Max Used Cars LLC and its authorized recovery agent permission to enter the outdoor areas described below to repossess the vehicle identified above. Drive Max may use this permission only while my contract is in default, after it issues a repossession order for this vehicle, and when it has a lawful right to take possession.",
+  );
+  heading("Where I give permission");
+  body(
+    "I authorize peaceful entry onto my open driveway or unenclosed yard and other open, ungated outdoor areas I control, to reach and remove the vehicle. This includes a workplace parking lot only if I have authority to grant access for this purpose. Merely working or parking there gives me no such authority. If someone else controls the property, their separate permission is required to rely on consent to enter it.",
+  );
+  heading("Limits on recovery");
+  body(
+    "This permission excludes homes, garages, buildings, gated or enclosed areas, and entry by force, threats or deception. I may withdraw it by telling Drive Max or its agent. If anyone objects before the agent takes possession, or if peaceful recovery is no longer possible, the agent must stop and leave.",
   );
   body(
-    "If a recovery is proposed, I may arrange a voluntary handoff at a reasonably convenient place. I may ask to meet away from my home. Signing this acknowledgment at sale gives no permission to enter property or take the vehicle. Refusing a voluntary appointment or choosing another meeting place creates no new default.",
+    "A Drive Max repossession order is an instruction to its agent. It grants no court authority. Drive Max must honor any required notice, right to cure, bankruptcy stay and servicemember protection, and obtain a court order when required. I keep my rights concerning personal belongings, redemption, sale notices, proceeds and any remaining balance. Surrender alone does not settle the debt.",
   );
+  p.signatureLine("Buyer authorizing entry • " + t.buyer, "Date signed");
+  if (t.coBuyer) p.signatureLine("Co-buyer authorizing entry • " + t.coBuyer, "Date signed");
   body(
-    "I keep my rights concerning notices, personal belongings, redemption, sale proceeds and any remaining balance. Surrender alone does not settle the debt. Call 252-541-0040 to discuss an appointment, account questions or arrangements for personal belongings.",
-  );
-  p.signatureLine("Buyer acknowledgment • " + t.buyer);
-  if (t.coBuyer) p.signatureLine("Co-buyer acknowledgment • " + t.coBuyer);
-  body(
-    "Give each signing buyer a copy. Retain this acknowledgment with the deal.",
+    "Give each signer a copy. Call 252-541-0040 to withdraw permission, arrange a handoff or collect personal belongings.",
   );
   p.section("Optional appointment after default");
   identity();
   heading("Leave this page unsigned at sale");
   body(
-    "Complete only after an actual default, if I request a voluntary handoff. I may decline, select a public location or cancel before the handoff. No deposit, payment or waiver of rights is required for this appointment.",
+    "Use this page only if I choose a meeting after default. I may select a public location or cancel before the handoff. The separate recovery authorization does not require an appointment. Choosing a meeting does not waive any rights or change what I owe.",
   );
   body(
     "Address and exact outdoor meeting spot _______________________________________",

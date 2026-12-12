@@ -13,6 +13,8 @@ import {
   protectionIssuer,
   type ProtectionContract,
 } from "./protection";
+import { buildGapWaiverPdf } from "./gap-waiver-pdf";
+import type { GapPacketSelection } from "./gap-waiver";
 import { protectionTermsV1 } from "./protection-terms";
 import fontkit from "@pdf-lib/fontkit";
 import { ancillaryTerms } from "./protection-ancillary-terms";
@@ -419,19 +421,24 @@ export async function buildProtectionPacketPdf(
   logo?: Uint8Array,
   draft = false,
   fonts?: ProtectionFonts,
+  gap?: Pick<GapPacketSelection, "terms" | "index">,
 ) {
+  const agreementCount = contracts.length + (gap ? 1 : 0);
   if (
-    !contracts.length ||
-    contracts.length > 30 ||
+    agreementCount < 1 ||
+    agreementCount > 30 ||
     new Set(contracts.map((c) => c.id)).size !== contracts.length ||
     contracts.some(
       (c) =>
         c.customer_id !== contracts[0].customer_id ||
-        c.vin !== contracts[0].vin,
+        c.vin !== contracts[0].vin ||
+        (gap && c.vin !== gap.terms.vin),
     )
   )
     throw Error("Select up to 30 contracts for the same customer and vehicle.");
-  if (contracts.length === 1)
+  if (gap && !contracts.length)
+    return buildGapWaiverPdf(gap.terms, fonts, draft);
+  if (agreementCount === 1)
     return buildProtectionPdf(contracts[0], logo, draft, false, fonts);
   const pdf = await PDFDocument.create();
   if (fonts) pdf.registerFontkit(fontkit);
@@ -443,14 +450,40 @@ export async function buildProtectionPacketPdf(
     subset: true,
   });
   const emblem = logo ? await pdf.embedPng(logo) : null;
-  const coverCount = Math.ceil(contracts.length / 10);
+  const coverCount = Math.ceil(agreementCount / 10);
   const source: PDFDocument[] = [];
+  const rows = contracts.map((c) => ({
+    label: protectionPlans[c.plan],
+    reference: draft
+      ? "DRAFT"
+      : c.contract_number + (c.status === "canceled" ? " - CANCELED" : ""),
+    price: c.price,
+    expiresOn: c.expires_on,
+    limit:
+      c.expires_miles === null
+        ? "Unlimited miles"
+        : c.expires_miles.toLocaleString() + " miles",
+  }));
   for (const c of contracts)
     source.push(
       await PDFDocument.load(
         await buildProtectionPdf(c, logo, draft, false, fonts),
       ),
     );
+  if (gap) {
+    rows.splice(gap.index, 0, {
+      label: "GAP waiver",
+      reference: draft ? "DRAFT" : "Form DM-GAP-1",
+      price: gap.terms.price,
+      expiresOn: gap.terms.finalDueDate,
+      limit: gap.terms.months + "-month loan term",
+    });
+    source.splice(
+      gap.index,
+      0,
+      await PDFDocument.load(await buildGapWaiverPdf(gap.terms, fonts, draft)),
+    );
+  }
   let start = coverCount + 1;
   const starts = source.map((p) => {
     const n = start;
@@ -469,9 +502,7 @@ export async function buildProtectionPacketPdf(
     }
     draw("PROTECTION PACKET", 285, 741, 19, bold);
     draw(
-      draft
-        ? "DRAFT - NOT ISSUED"
-        : `${contracts.length} individual agreements`,
+      draft ? "DRAFT - NOT ISSUED" : `${agreementCount} individual agreements`,
       285,
       719,
       10,
@@ -501,27 +532,13 @@ export async function buildProtectionPacketPdf(
     draw("EXPIRES", 379, 606, 8, bold);
     draw("PAGES", 521, 606, 8, bold);
     let y = 579;
-    contracts.slice(sheet * 10, sheet * 10 + 10).forEach((c, j) => {
+    rows.slice(sheet * 10, sheet * 10 + 10).forEach((item, j) => {
       const index = sheet * 10 + j;
-      draw(protectionPlans[c.plan], 44, y, 10, bold);
-      draw(
-        draft
-          ? "DRAFT"
-          : `${c.contract_number}${c.status === "canceled" ? " - CANCELED" : ""}`,
-        44,
-        y - 15,
-        8,
-      );
-      draw(money(c.price), 291, y, 10, bold);
-      draw(c.expires_on, 379, y, 9);
-      draw(
-        c.expires_miles === null
-          ? "Unlimited miles"
-          : `${c.expires_miles.toLocaleString()} miles`,
-        379,
-        y - 15,
-        8,
-      );
+      draw(item.label, 44, y, 10, bold);
+      draw(item.reference, 44, y - 15, 8);
+      draw(money(item.price), 291, y, 10, bold);
+      draw(item.expiresOn, 379, y, 9);
+      draw(item.limit, 379, y - 15, 8);
       draw(
         `${starts[index]}-${starts[index] + source[index].getPageCount() - 1}`,
         521,
@@ -536,7 +553,7 @@ export async function buildProtectionPacketPdf(
       });
       y -= 46;
     });
-    const total = contracts.reduce((n, c) => n + c.price, 0);
+    const total = rows.reduce((n, row) => n + row.price, 0);
     draw(`Total contract prices: ${money(total)}`, 36, y - 3, 12, bold);
     const note =
       "Each product has its own agreement, signature, benefits, expiration and cancellation calculation. This index is not a substitute for the complete terms that follow. Purchase is optional and is not required to purchase or finance a vehicle.";

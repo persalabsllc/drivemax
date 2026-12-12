@@ -9,6 +9,11 @@ import {
   type Quote,
 } from "./model";
 import { fullName, personFromCustomer, type Person } from "./people";
+import {
+  protectionProductMatches,
+  selectedProtectionProducts,
+  type ProtectionContract,
+} from "./protection";
 import { vehicleName, vinSchema } from "./vehicles";
 
 export function gapWaiverQuote(o: Opportunity, quotes: Quote[]) {
@@ -97,3 +102,65 @@ export function gapWaiverTerms(o: Opportunity, c: Customer, q: Quote) {
   };
 }
 export type GapWaiverTerms = ReturnType<typeof gapWaiverTerms>;
+
+export type GapPacketSelection = {
+  opportunityId: string;
+  quoteId: string;
+  terms: GapWaiverTerms;
+  index: number;
+};
+
+/** Place the waiver among the agreements in the buyer's elected product order. */
+export function selectedGapPacket(
+  o: Opportunity,
+  buyer: Customer,
+  q: Quote,
+): GapPacketSelection {
+  const agreed = gapWaiverQuote(o, [q]);
+  if (!agreed || agreed.id !== q.id)
+    throw Error("Open the agreed Drive Max financed deal with GAP selected.");
+  const products = agreed.values.products ?? [];
+  const position = products.findIndex((p) => p.gap_program === gapProgram);
+  const serviceIds = new Set(
+    selectedProtectionProducts(agreed).map((p) => p.id),
+  );
+  return {
+    opportunityId: o.id,
+    quoteId: agreed.id,
+    terms: gapWaiverTerms(o, buyer, agreed),
+    index: products.slice(0, position).filter((p) => serviceIds.has(p.id))
+      .length,
+  };
+}
+
+/** Resolve permanent contract IDs against the elected products, in signing order. */
+export function orderGapPacketContracts(
+  o: Opportunity,
+  q: Quote,
+  contracts: ProtectionContract[],
+  gap: GapPacketSelection,
+) {
+  // Empty is a request to print just the separate GAP waiver.
+  if (!contracts.length) return [];
+  const products = selectedProtectionProducts(q);
+  if (products.length !== contracts.length)
+    throw Error(
+      "Prepare all elected service contracts before printing the complete product packet.",
+    );
+  return products.map((p) => {
+    const c = contracts.find((item) => item.product_id === p.id);
+    if (
+      !c ||
+      c.org_id !== o.org_id ||
+      c.customer_id !== o.customer_id ||
+      c.opportunity_id !== o.id ||
+      c.vin !== gap.terms.vin ||
+      (o.status !== "sold" && c.status === "canceled") ||
+      !protectionProductMatches(p, c)
+    )
+      throw Error(
+        "The issued contracts differ from the agreed products. Refresh the deal and review its coverage.",
+      );
+    return c;
+  });
+}

@@ -13,6 +13,7 @@ import {
   type Workspace,
 } from "../lib/model";
 import { canDesk } from "../lib/permissions";
+import { gapProgram } from "../lib/gap";
 import { protectionPlans, selectedProtectionProducts } from "../lib/protection";
 import { RetailInstallmentSigning } from "./RetailInstallmentSigning";
 import { FIMenuPrint } from "./FIMenuPrint";
@@ -60,21 +61,30 @@ export function DeskSigningDocuments({
         : "";
   const pack = recommendedPack(opportunity, quote);
   const driveMax = quote ? selectedProtectionProducts(quote) : [];
-  const selectedGap = quote?.values.products?.some((p) => p.gap_program);
+  const selectedGap = quote?.values.products?.some(
+    (p) => p.gap_program === gapProgram,
+  );
   const outside = hasSelection
-    ? (quote.values.products ?? []).filter((p) => !p.protection_plan && !p.gap_program)
+    ? (quote.values.products ?? []).filter(
+        (p) => !p.protection_plan && !p.gap_program,
+      )
     : [];
-  const showIssuing = open && !!quote && driveMax.length > 0;
+  const showProducts =
+    !!quote &&
+    opportunity.status !== "lost" &&
+    ((open && driveMax.length > 0) || selectedGap);
   const issued = useMemo(
     () =>
       (ws.protection_contracts ?? []).filter(
         (c) =>
-          c.opportunity_id === opportunity.id && c.customer_id === customer.id,
+          c.org_id === opportunity.org_id &&
+          c.opportunity_id === opportunity.id &&
+          c.customer_id === customer.id,
       ),
-    [ws.protection_contracts, opportunity.id, customer.id],
+    [ws.protection_contracts, opportunity.org_id, opportunity.id, customer.id],
   );
   const historical = issued.filter(
-    (c) => !showIssuing || !driveMax.some((p) => p.id === c.product_id),
+    (c) => !showProducts || !driveMax.some((p) => p.id === c.product_id),
   );
   const selectedContract = issued.find((c) => c.id === reprint);
   const paper =
@@ -137,8 +147,7 @@ export function DeskSigningDocuments({
               </article>
               <article>
                 <h3>Product contracts</h3>
-                {selectedGap && <p>The Sold Pack includes the buyer’s separate GAP election and waiver.</p>}
-                {showIssuing && (
+                {showProducts && (
                   <ProtectionFromQuote
                     key={quote.id}
                     ws={ws}
@@ -146,16 +155,18 @@ export function DeskSigningDocuments({
                     busy={busy}
                     run={run}
                     quote={quote}
+                    opportunity={opportunity}
+                    customer={customer}
                     current
                   />
                 )}
-                {!showIssuing && outside.length > 0 && (
+                {!showProducts && outside.length > 0 && (
                   <p>
                     Use the provider’s contract for{" "}
                     {outside.map((p) => customerFIProduct(p).name).join(", ")}.
                   </p>
                 )}
-                {!showIssuing && !issued.length && !selectedGap && (
+                {!showProducts && !issued.length && !selectedGap && (
                   <p>
                     {open && hasSelection && !driveMax.length && !outside.length
                       ? "No optional product contracts are needed for this selection."
@@ -164,7 +175,7 @@ export function DeskSigningDocuments({
                 )}
                 {historical.length > 0 && (
                   <>
-                    {showIssuing && <p>Previously issued for this deal</p>}
+                    {showProducts && <p>Previously issued for this deal</p>}
                     <div className="ops-actions">
                       {historical.map((c) => (
                         <button
@@ -184,7 +195,7 @@ export function DeskSigningDocuments({
                           className="btn small"
                           onClick={() => setReprint("all")}
                         >
-                          Reprint all issued contracts
+                          {selectedGap ? "Reprint all issued service contracts" : "Reprint all issued contracts"}
                         </button>
                       )}
                     </div>

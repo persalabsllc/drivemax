@@ -311,13 +311,15 @@ export function Desking({
               }
             : null,
         };
-  const acceptanceCurrent =
+  const figuresCurrent =
     latest &&
-    fiSelectionMatches(latest.values) &&
     fiPresentationKey(latest.values) === fiPresentationKey(currentQuote.values);
+  const acceptanceCurrent = figuresCurrent && fiSelectionMatches(latest.values);
   const canIssueFromPencil =
-    !!acceptanceCurrent &&
-    (!opportunity?.agreed_quote_id ||
+    !!figuresCurrent &&
+    (!latest.values.fiMenu || !!acceptanceCurrent) &&
+    (readOnly ||
+      !opportunity?.agreed_quote_id ||
       opportunity.agreed_quote_id === latest?.id);
   function quickAction(action: "onPrint" | "onCreate") {
     if (!quick || !form.current?.reportValidity()) return;
@@ -527,9 +529,12 @@ export function Desking({
           busy={busy}
           readOnly={readOnly}
           contracting={
-            protection && latest && acceptanceCurrent ? (
+            protection && latest && opportunity && customer && acceptanceCurrent ? (
               <ProtectionFromQuote
+                key={latest.id}
                 {...protection}
+                opportunity={opportunity}
+                customer={customer}
                 busy={busy}
                 quote={latest}
                 current={canIssueFromPencil}
@@ -1176,9 +1181,12 @@ export function Desking({
                         </div>
                       )}
 
-                      {!menuOpen && protection && latest && (
+                      {!menuOpen && protection && latest && opportunity && customer && (
                         <ProtectionFromQuote
+                          key={latest.id}
                           {...protection}
+                          opportunity={opportunity}
+                          customer={customer}
                           busy={busy}
                           quote={latest}
                           current={canIssueFromPencil}

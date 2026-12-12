@@ -1,7 +1,14 @@
 "use client";
 import { useRef, useState } from "react";
-import { dayKey, fullMoney, type Workspace, type Quote } from "../lib/model";
+import {
+  dayKey,
+  fullMoney,
+  opportunityCustomer,
+  type Workspace,
+  type Quote,
+} from "../lib/model";
 import type { FIProduct } from "../lib/operations";
+import type { GapPacketSelection } from "../lib/gap-waiver";
 import type { ManagementRun } from "./ServiceWorkspace";
 import { Modal } from "./ui";
 import { ProtectionQuoteProducts } from "./ProtectionQuoteProducts";
@@ -35,6 +42,8 @@ type Props = {
   demo: boolean;
   quote?: Quote;
   products?: FIProduct[];
+  gap?: GapPacketSelection;
+  issuedContracts?: ProtectionContract[];
   onClose: () => void;
   onIssued: (ids: string[]) => void;
 };
@@ -49,6 +58,8 @@ export function ProtectionIssue({
   demo,
   quote,
   products,
+  gap,
+  issuedContracts = [],
   onClose,
   onIssued,
 }: Props) {
@@ -64,20 +75,22 @@ export function ProtectionIssue({
     ),
   ]);
   const ids = quote ? linkedIds : items.map((p) => p.id);
+  const documentCount = ids.length + issuedContracts.length + (gap ? 1 : 0);
   const [quotePreview, setQuotePreview] = useState<ProtectionQuote | null>(
     null,
   );
   const [batchId] = useState(() => crypto.randomUUID());
   const request = useRef({ payload: "", id: "" });
-  const [values, setValues] = useState<Record<string, string>>(() => ({
-    ...strings(
-      protectionDefaults(
-        ws.customers.find((c) => c.id === quote?.customer_id),
-        quote,
-      ),
-    ),
-    issued_on: dayKey(),
-  }));
+  const [values, setValues] = useState<Record<string, string>>(() => {
+    const customer = ws.customers.find((c) => c.id === quote?.customer_id);
+    const deal = ws.opportunities.find((o) => o.id === quote?.opportunity_id);
+    const buyer =
+      customer && deal ? opportunityCustomer(customer, deal) : customer;
+    return {
+      ...strings(protectionDefaults(buyer, quote)),
+      issued_on: dayKey(),
+    };
+  });
   const [confirmed, setConfirmed] = useState(false),
     [reviewed, setReviewed] = useState(false),
     [error, setError] = useState(""),
@@ -170,8 +183,18 @@ export function ProtectionIssue({
     }
     return result;
   }
-  const draft = (items: ProtectionInput[]) =>
-    items.map((c, i) => ({ ...protectionDraft(c), id: ids[i] }));
+  function draft(items: ProtectionInput[]) {
+    const pending = items.map((c, i) => ({
+      ...protectionDraft(c),
+      id: ids[i],
+    }));
+    if (!issuedContracts.length) return pending;
+    const order = (quote?.values.products ?? []).map((p) => p.id);
+    return [...issuedContracts, ...pending].sort(
+      (a, b) =>
+        order.indexOf(a.product_id ?? "") - order.indexOf(b.product_id ?? ""),
+    );
+  }
   const field = (
     key: string,
     label: string,
@@ -271,9 +294,19 @@ export function ProtectionIssue({
           submitting.current = true;
           setSaving(true);
           try {
-            const { buildProtectionPacketPdf } =
-              await import("../lib/protection-pdf");
-            await buildProtectionPacketPdf(draft(contracts), undefined, true);
+            const [{ buildProtectionPacketPdf }, fonts] = await Promise.all([
+              import("../lib/protection-pdf"),
+              gap
+                ? import("../lib/gap-waiver-pdf").then((m) => m.gapWaiverFonts())
+                : undefined,
+            ]);
+            await buildProtectionPacketPdf(
+              draft(contracts),
+              undefined,
+              true,
+              fonts,
+              gap,
+            );
             const payload = {
               type: "issue_protection_batch" as const,
               id: batchId,
@@ -334,7 +367,10 @@ export function ProtectionIssue({
         )}
         {products && (
           <fieldset disabled={blocked}>
-            <legend>Selected products · {products.length} new contracts</legend>
+            <legend>
+              Selected products · {documentCount}{" "}
+              {documentCount === 1 ? "document" : "documents"}
+            </legend>
             <div className="protection-product-summary">
               {products.map((p) => {
                 const c = protectionProductInput(p);
@@ -365,6 +401,33 @@ export function ProtectionIssue({
                   </article>
                 );
               })}
+              {issuedContracts.map((c) => (
+                <article key={c.id}>
+                  <div>
+                    <strong>{protectionPlans[c.plan]}</strong>
+                    <b>{fullMoney(c.price)}</b>
+                  </div>
+                  <small>
+                    Issued contract {c.contract_number} · included in this
+                    packet
+                  </small>
+                </article>
+              ))}
+              {gap && (
+                <article>
+                  <div>
+                    <strong>Guaranteed Asset Protection (GAP)</strong>
+                    <b>{fullMoney(gap.terms.price)}</b>
+                  </div>
+                  <small>
+                    {gap.terms.months}-month loan term · separate waiver for
+                    signature
+                  </small>
+                  <p>
+                    {gap.terms.buyer.name} · VIN {gap.terms.vin}
+                  </p>
+                </article>
+              )}
             </div>
             <p className="ops-help">
               To change coverage, price or term, return to the F&I menu and
@@ -373,7 +436,11 @@ export function ProtectionIssue({
           </fieldset>
         )}
         <fieldset disabled={blocked}>
-          <legend>Contract holder · shared by all products</legend>
+          <legend>
+            {gap
+              ? "Protection contract holder"
+              : "Contract holder · shared by all products"}
+          </legend>
           <label>
             CRM customer
             <select
@@ -446,7 +513,11 @@ export function ProtectionIssue({
           </div>
         </fieldset>
         <fieldset disabled={blocked}>
-          <legend>Lienholder · shared by all products</legend>
+          <legend>
+            {gap
+              ? "Protection contract lienholder"
+              : "Lienholder · shared by all products"}
+          </legend>
           <div className="ops-form-grid">
             {field("lender", "Lender (optional)", "text", false)}
             {field(
@@ -496,7 +567,9 @@ export function ProtectionIssue({
               if (c) setPreview(draft(c));
             }}
           >
-            Preview {ids.length > 1 ? "all contracts" : "contract"}
+            {gap
+              ? `Preview ${documentCount} product documents`
+              : `Preview ${documentCount > 1 ? "all contracts" : "contract"}`}
           </button>
           <button
             className="btn primary"
@@ -504,7 +577,7 @@ export function ProtectionIssue({
           >
             {saving
               ? "Preparing contracts…"
-              : `Issue ${ids.length} ${ids.length === 1 ? "contract" : "contracts"} & print`}
+              : `Issue ${ids.length} ${ids.length === 1 ? "contract" : "contracts"} & print${gap ? ` ${documentCount} documents` : ""}`}
           </button>
         </div>
       </form>
@@ -518,6 +591,7 @@ export function ProtectionIssue({
       {preview && (
         <ProtectionPDFPreview
           contracts={preview}
+          gap={gap}
           demo={demo}
           draft
           onClose={() => setPreview(null)}

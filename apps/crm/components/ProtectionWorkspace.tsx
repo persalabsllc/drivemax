@@ -6,6 +6,8 @@ import {
   dayKey,
   fullMoney,
   type Workspace,
+  type Opportunity,
+  type Customer,
   type Quote,
   type Command,
 } from "../lib/model";
@@ -17,6 +19,9 @@ import {
   type ProtectionContract,
 } from "../lib/protection";
 import { Modal, Empty, SectionTitle } from "./ui";
+import { gapProgram } from "../lib/gap";
+import { selectedGapPacket, type GapPacketSelection } from "../lib/gap-waiver";
+import type { FIProduct } from "../lib/operations";
 import type { ManagementRun } from "./ServiceWorkspace";
 import { ProtectionPDFPreview } from "./ProtectionPDFPreview";
 import { ProtectionClaims } from "./ProtectionClaims";
@@ -228,115 +233,213 @@ export function ProtectionWorkspace(props: Context) {
   );
 }
 
+type ProductIssueSelection = {
+  pending: FIProduct[];
+  issued: ProtectionContract[];
+  gap?: GapPacketSelection;
+};
+
 export function ProtectionFromQuote({
   quote,
+  opportunity,
+  customer,
   current,
   ...props
-}: Context & { quote: Quote; current: boolean }) {
-  const [issuing, setIssuing] = useState(false),
-    [printing, setPrinting] = useState(false),
-    [viewId, setViewId] = useState("");
-  const products = selectedProtectionProducts(quote);
+}: Context & {
+  quote: Quote;
+  opportunity: Opportunity;
+  customer: Customer;
+  current: boolean;
+}) {
+  const [issuing, setIssuing] = useState<ProductIssueSelection | null>(null);
+  const [printing, setPrinting] = useState<
+    "selected" | "contracts" | "gap" | null
+  >(null);
+  const [viewId, setViewId] = useState("");
+  const elected = quote.values.products ?? [];
+  const hasGap = elected.some((p) => p.gap_program === gapProgram);
+  const sold = opportunity.status === "sold";
+  const products = useMemo(() => selectedProtectionProducts(quote), [quote]);
   const contracts = useMemo(
     () =>
-      selectedProtectionProducts(quote).flatMap((p) => {
-        const c = props.ws.protection_contracts?.find(
+      products.flatMap((p) => {
+        const contract = props.ws.protection_contracts?.find(
           (c) =>
-            c.opportunity_id === quote.opportunity_id && c.product_id === p.id,
+            c.org_id === quote.org_id &&
+            c.customer_id === quote.customer_id &&
+            c.opportunity_id === quote.opportunity_id &&
+            c.product_id === p.id,
         );
-        return c ? [c] : [];
+        return contract ? [contract] : [];
       }),
-    [quote, props.ws.protection_contracts],
+    [products, props.ws.protection_contracts, quote],
   );
-  if (!canDesk(props.ws.member.role) || !products.length) return null;
+  const { gap, gapError } = useMemo(() => {
+    if (!hasGap) return {};
+    try {
+      return { gap: selectedGapPacket(opportunity, customer, quote) };
+    } catch (e) {
+      return {
+        gapError:
+          e instanceof Error
+            ? e.message
+            : "Review the GAP election before printing.",
+      };
+    }
+  }, [hasGap, opportunity, customer, quote]);
+  const selected = hasGap
+    ? elected.filter((p) => p.gap_program === gapProgram || p.protection_plan)
+    : products;
+  if (
+    !canDesk(props.ws.member.role) ||
+    opportunity.status === "lost" ||
+    !selected.length
+  )
+    return null;
   const pending = products.filter(
     (p) => !contracts.some((c) => c.product_id === p.id),
   );
-  const changed = products.some((p) => {
-    const c = contracts.find((c) => c.product_id === p.id);
-    return c && !protectionProductMatches(p, c);
-  });
-  const viewed = contracts.find((c) => c.id === viewId);
-  const outside = (quote.values.products ?? []).filter(
-    (p) => !p.protection_plan && !p.gap_program,
+  const changed = contracts.some(
+    (c) =>
+      !protectionProductMatches(
+        products.find((p) => p.id === c.product_id)!,
+        c,
+      ) ||
+      (!!quote.vehicle_details?.vin && c.vin !== quote.vehicle_details.vin) ||
+      (!sold && c.status === "canceled"),
   );
+  const unconfirmed = selected.some(
+    (p) => p.protection_plan && !products.some((x) => x.id === p.id),
+  );
+  const serviceWarning =
+    sold && unconfirmed
+      ? "The closing record has no confirmed service contract selection. Check the signed originals in the Sold Pack archive."
+      : !current || unconfirmed
+        ? "Save the current figures and record the buyer’s choice in the F&I menu before preparing the packet."
+        : changed
+          ? "An issued contract differs from the selection or was canceled. Check its contract record before preparing the packet."
+          : sold && pending.length
+            ? "Some selected contracts were not issued before closing. Check the signed originals in the Sold Pack archive."
+            : "";
+  const issueWarning = serviceWarning || gapError || "";
+  const viewed = contracts.find((c) => c.id === viewId);
+  const outside = elected.filter((p) => !p.protection_plan && !p.gap_program);
+  // A refreshed workspace can arrive before the issue callback or immediately
+  // afterwards. Wait for every issued contract before rendering the final packet.
+  const showFinal =
+    !pending.length &&
+    ((printing === "selected" && !issueWarning) ||
+      (printing === "contracts" && !serviceWarning && contracts.length > 0));
+  const gapOnly = selected.length === 1 && hasGap;
   return (
     <div className="protection-from-quote">
       <div>
         <ShieldCheck size={18} />
-        <strong>Contract selected products</strong>
+        <strong>Selected product documents</strong>
       </div>
       <small>
-        {products.length} Drive Max{" "}
-        {products.length === 1 ? "product" : "products"} · {contracts.length}{" "}
-        already issued · one printable packet
+        {selected.length} selected{" "}
+        {selected.length === 1 ? "product" : "products"} ·{" "}
+        {selected
+          .map((p) =>
+            p.gap_program === gapProgram
+              ? "GAP waiver"
+              : p.name || protectionPlans[p.protection_plan!],
+          )
+          .join(" + ")}
+        {contracts.length > 0 &&
+          ` · ${contracts.length} ${contracts.length === 1 ? "contract" : "contracts"} already issued`}
       </small>
-      {(!current || changed) && (
-        <p className="form-error">
-          {changed
-            ? "Selected coverage differs from an issued contract. Restore the menu to the issued terms or use a new product for replacement coverage."
-            : "Save and select the current F&I menu before issuing coverage."}
+      {issueWarning && (
+        <p className="form-error" role="status">
+          {issueWarning}
         </p>
       )}
-      {pending.length > 0 && (
-        <button
-          type="button"
-          className="btn primary small"
-          disabled={props.busy || !current || changed}
-          onClick={() => setIssuing(true)}
-        >
-          Contract {pending.length} selected{" "}
-          {pending.length === 1 ? "product" : "products"}
-        </button>
-      )}
-      {contracts.length > 0 && (
+      <button
+        type="button"
+        className="btn primary small"
+        disabled={props.busy || !!issueWarning}
+        onClick={() =>
+          pending.length
+            ? setIssuing({ pending, issued: contracts, gap })
+            : setPrinting("selected")
+        }
+      >
+        {gapOnly
+          ? "Print GAP waiver"
+          : `${pending.length ? "Prepare" : "Print"} ${selected.length} product ${selected.length === 1 ? "document" : "documents"}`}
+      </button>
+      {gap && !gapOnly && issueWarning && current && (
         <button
           type="button"
           className="btn small"
-          onClick={() => setPrinting(true)}
+          onClick={() => setPrinting("gap")}
         >
-          <FileText size={15} />
-          Print{" "}
-          {contracts.length === 1 ? "issued contract" : "all issued contracts"}
+          Print GAP waiver
         </button>
       )}
-      <div className="protection-issued-links">
-        {contracts.map((c) => (
-          <button
-            type="button"
-            className="text-btn"
-            key={c.id}
-            onClick={() => setViewId(c.id)}
-          >
-            {protectionPlans[c.plan]} · {c.contract_number} ·{" "}
-            {protectionLabel(c, dayKey())}
-          </button>
-        ))}
-      </div>
+      {gapError && !serviceWarning && products.length > 0 && (
+        <button
+          type="button"
+          className="btn small"
+          disabled={props.busy}
+          onClick={() =>
+            pending.length
+              ? setIssuing({ pending, issued: contracts })
+              : setPrinting("contracts")
+          }
+        >
+          {pending.length ? "Prepare" : "Print"} service{" "}
+          {products.length === 1 ? "contract" : "contracts"} separately
+        </button>
+      )}
+      {!!contracts.length && (
+        <div className="protection-issued-links">
+          {contracts.map((c) => (
+            <button
+              type="button"
+              className="text-btn"
+              key={c.id}
+              onClick={() => setViewId(c.id)}
+            >
+              {protectionPlans[c.plan]} · {c.contract_number} ·{" "}
+              {protectionLabel(c, dayKey())}
+            </button>
+          ))}
+        </div>
+      )}
       {outside.length > 0 && (
         <small>
-          Outside-provider products (
+          Use the provider’s contract for{" "}
           {outside.map((p) => p.name || p.kind.replaceAll("_", " ")).join(", ")}
-          ) require their provider’s contracts and are not in this packet.
+          .
         </small>
       )}
-      {issuing && (
+      {issuing && !serviceWarning && (!issuing.gap || !gapError) && (
         <ProtectionIssue
           {...props}
           quote={quote}
-          products={pending}
-          onClose={() => setIssuing(false)}
+          products={issuing.pending}
+          issuedContracts={issuing.issued}
+          gap={issuing.gap}
+          onClose={() => setIssuing(null)}
           onIssued={() => {
-            setIssuing(false);
-            setPrinting(true);
+            setIssuing(null);
+            setPrinting(issuing.gap || !hasGap ? "selected" : "contracts");
           }}
         />
       )}
-      {printing && contracts.length > 0 && (
+      {(printing === "selected" || printing === "contracts") &&
+        !serviceWarning &&
+        pending.length > 0 && (
+          <p role="status">Loading the issued documents…</p>
+        )}
+      {(showFinal || (printing === "gap" && gap && current)) && (
         <ProtectionPDFPreview
-          contracts={contracts}
+          contracts={printing === "gap" ? undefined : contracts}
+          gap={printing === "contracts" ? undefined : gap}
           demo={props.demo}
-          onClose={() => setPrinting(false)}
+          onClose={() => setPrinting(null)}
         />
       )}
       {viewed && (

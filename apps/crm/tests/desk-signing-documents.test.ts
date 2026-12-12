@@ -9,6 +9,8 @@ import { newGapProduct } from "../lib/gap";
 import { defaultQuote, type Quote, type Workspace } from "../lib/model";
 import { productSchema } from "../lib/operations";
 import type { ProtectionContract } from "../lib/protection";
+import { ProtectionFromQuote } from "../components/ProtectionWorkspace";
+import { blankPerson } from "../lib/people";
 
 function sample() {
   const ws = demoWorkspace(new Date("2026-12-10T12:00:00Z"));
@@ -63,7 +65,7 @@ test("signing uses the agreed selection and applicable trade pack even when a ne
   const html = show(ws);
   assert.match(html, /Recorded coverage/);
   assert.match(html, /Preview \/ print selection sheet/);
-  assert.match(html, /Contract 1 selected product/);
+  assert.match(html, /Prepare 1 product document/);
   assert.match(html, /Prepare Sold Pack with trade/);
   assert.doesNotMatch(html, /All optional products declined|Staff only/);
   o.trade_vehicle = "";
@@ -71,7 +73,7 @@ test("signing uses the agreed selection and applicable trade pack even when a ne
   o.agreed_quote_id = ws.quotes[0].id;
   assert.match(show(ws), /All optional products declined/);
   assert.match(show(ws), /No optional product contracts are needed/);
-  assert.doesNotMatch(show(ws), /Contract 1 selected product/);
+  assert.doesNotMatch(show(ws), /Prepare 1 product document/);
   o.agreed_quote_id = null;
   assert.match(show(ws), /Select an agreed proposal/);
   assert.doesNotMatch(
@@ -91,6 +93,7 @@ test("closed signing files use the closing snapshot and only contracts linked to
   o.agreed_quote_id = ws.quotes[0].id;
   const contract = {
     id: crypto.randomUUID(),
+    org_id: o.org_id,
     customer_id: o.customer_id,
     opportunity_id: o.id,
     contract_number: "DM-ORIGINAL",
@@ -114,7 +117,7 @@ test("closed signing files use the closing snapshot and only contracts linked to
   assert.match(html, /Open Sold Pack archive/);
   assert.doesNotMatch(
     html,
-    /UNRELATED|Contract 1 selected product|All optional products declined/,
+    /UNRELATED|Prepare 1 product document|All optional products declined/,
   );
   o.sale_snapshot.quote = null;
   o.sale_snapshot.paper_exception = "Signed original paper jacket.";
@@ -133,7 +136,7 @@ test("outside products route to the provider and a mismatched vehicle cannot ope
   });
   agreed.values = fiOptionValues(defaultQuote, newFIMenu([outside]), 0);
   assert.match(show(ws), /Use the provider’s contract for Provider GAP/);
-  assert.doesNotMatch(show(ws), /Contract 1 selected product/);
+  assert.doesNotMatch(show(ws), /Prepare 1 product document/);
   o.inventory_id = crypto.randomUUID();
   assert.match(show(ws), /Select an agreed proposal/);
   assert.doesNotMatch(show(ws), /Prepare Sold Pack|print selection sheet/);
@@ -141,16 +144,132 @@ test("outside products route to the provider and a mismatched vehicle cannot ope
   assert.equal(show(ws), "");
 });
 
-test("the agreed GAP election routes to the sold pack from both desking entry points", () => {
-  const { ws, agreed } = sample();
-  const gap = newGapProduct(crypto.randomUUID(), 48, 799);
-  const base = { ...agreed.values, mode: "finance" as const, financingSource: "drive-max" as const, months: 48 };
-  agreed.values = fiOptionValues(base, newFIMenu([gap]), 0);
-  assert.match(show(ws), /separate GAP election and waiver/);
+function mixedSample() {
+  const { ws, o, agreed, coverage } = sample();
+  const car = ws.inventory[0];
+  const customer = ws.customers[0];
+  customer.person = {
+    ...blankPerson,
+    first_name: "Test",
+    last_name: "Buyer",
+    address1: "100 Example St",
+    city: "New Bern",
+    state: "NC",
+    zip: "28562",
+  };
+  o.co_buyer_id = null;
+  o.co_buyer = null;
+  o.inventory_id = car.id;
+  o.vehicle_details = car;
+  o.trade = null;
+  agreed.inventory_id = car.id;
+  agreed.vehicle_details = car;
+  agreed.trade_input = null;
+  const gap = newGapProduct(crypto.randomUUID(), 48, 900);
+  const deluxe = productSchema.parse({
+    ...coverage,
+    id: crypto.randomUUID(),
+    kind: "service_contract",
+    protection_plan: "deluxe",
+    name: "Deluxe",
+    price: 1738.55,
+    term_months: 24,
+    mileage_limit: 24000,
+    unlimited_miles: false,
+    deductible: 250,
+  });
+  const base = {
+    ...agreed.values,
+    mode: "finance" as const,
+    financingSource: "drive-max" as const,
+    purchaseDate: "2026-12-12",
+    vehicleModelYear: car.year,
+    price: 15000,
+    months: 48,
+  };
+  const menu = newFIMenu([deluxe, gap, coverage]);
+  menu.packages[3].product_ids = [deluxe.id, gap.id];
+  agreed.values = fiOptionValues(base, menu, 3);
+  return { ws, o, agreed, deluxe, gap, base, menu };
+}
+
+test("the mixed selection counts and prepares both elected documents, regardless of whether the warranty has already issued", () => {
+  const { ws, o, agreed, deluxe } = mixedSample();
+  const initial = show(ws);
+  assert.match(initial, /2 selected products · Deluxe \+ GAP waiver/);
+  assert.match(initial, /Prepare 2 product documents/);
+  assert.doesNotMatch(
+    initial,
+    /Confirm one GAP|before printing|Use the provider’s contract for GAP|Prepare 1 product document|Key replacement/,
+  );
+  assert.equal(agreed.values.serviceContract, 2638.55);
+
+  const contract = {
+    org_id: o.org_id,
+    customer_id: o.customer_id,
+    opportunity_id: o.id,
+    quote_id: agreed.id,
+    id: crypto.randomUUID(),
+    product_id: deluxe.id,
+    plan: "deluxe",
+    price: 1738.55,
+    term_months: 24,
+    term_miles: 24000,
+    deductible: 250,
+    vin: agreed.vehicle_details!.vin,
+    contract_number: "DM-TEST",
+    status: "active",
+  } as ProtectionContract;
+  ws.protection_contracts = [contract];
+  assert.match(show(ws), /Print 2 product documents/);
+  assert.match(show(ws), /1 contract already issued/);
+  assert.doesNotMatch(show(ws), /Prepare 2 product documents/);
+  o.status = "sold";
+  o.sale_snapshot = {
+    quote: agreed,
+    customer: ws.customers[0],
+    insurance: null,
+  };
+  ws.quotes = [];
+  assert.match(show(ws), /Print 2 product documents/);
+  ws.protection_contracts = [];
+  assert.match(show(ws), /not issued before closing/);
+  assert.match(show(ws), /Print GAP waiver/);
+  assert.doesNotMatch(show(ws), /Issue 1 contract/);
+});
+
+test("GAP-only prints without a warranty issue step; direct mixed and unagreed selections give the appropriate next action", () => {
+  const { ws, o, agreed, gap, base, menu } = mixedSample();
+  o.agreed_quote_id = null;
+  const unagreed = renderToStaticMarkup(
+    createElement(ProtectionFromQuote, {
+      ws,
+      quote: agreed,
+      opportunity: o,
+      customer: ws.customers[0],
+      current: true,
+      demo: true,
+      busy: false,
+      run: async () => ({ ok: true }),
+    }),
+  );
+  assert.match(unagreed, /2 selected products/);
+  assert.match(unagreed, /agreed Drive Max financed deal/);
+  assert.match(unagreed, /Prepare service contract separately/);
+  o.agreed_quote_id = agreed.id;
+
   agreed.values = { ...agreed.values, fiMenu: undefined };
-  assert.match(show(ws), /separate GAP election and waiver/);
-  agreed.values = fiOptionValues(base, newFIMenu([gap]), "declined");
-  assert.doesNotMatch(show(ws), /separate GAP election and waiver/);
+  assert.match(show(ws), /2 selected products/);
+  assert.match(show(ws), /record the buyer’s choice in the F&amp;I menu/);
+  assert.match(show(ws), /Print GAP waiver/);
+  agreed.values = fiOptionValues(base, newFIMenu([gap]), 0);
+  assert.match(show(ws), /1 selected product · GAP waiver/);
+  assert.match(show(ws), /Print GAP waiver/);
+  assert.doesNotMatch(show(ws), /Prepare 1 product document/);
+  agreed.values = { ...agreed.values, fiMenu: undefined };
+  assert.match(show(ws), /Print GAP waiver/);
+  agreed.values = fiOptionValues(base, menu, "declined");
+  assert.doesNotMatch(show(ws), /Print GAP waiver|Prepare 2 product documents/);
 });
 
 test("installment printing appears separately for the agreed in-house deal and its closing snapshot", () => {

@@ -21,6 +21,7 @@ import type { ManagementRun } from "./ServiceWorkspace";
 import { ProtectionPDFPreview } from "./ProtectionPDFPreview";
 import { ProtectionClaims } from "./ProtectionClaims";
 import { ProtectionIssue } from "./ProtectionIssue";
+import { GapBenefitWorksheet } from "./GapBenefitWorksheet";
 import { protectionDescriptions } from "../lib/protection-programs";
 import {
   protectionProductMatches,
@@ -136,6 +137,7 @@ export function ProtectionWorkspace(props: Context) {
               </strong>
             </button>
           </div>
+          <GapBenefitWorksheet />
           <div className="protection-search">
             <label>
               <Search size={16} />

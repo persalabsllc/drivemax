@@ -12,7 +12,14 @@ import {
   withoutGapMenu,
 } from "../lib/fi-menu";
 import { calculateQuote } from "../lib/finance";
-import { gapCost, gapDescription, gapProgram, newGapProduct } from "../lib/gap";
+import {
+  calculateGapBenefit,
+  gapCost,
+  gapDescription,
+  gapProgram,
+  newGapProduct,
+  type GapLossInputs,
+} from "../lib/gap";
 import { defaultQuote, quoteSchema } from "../lib/model";
 import { productSchema, quoteGross, type FIProduct } from "../lib/operations";
 import { priceProduct } from "../lib/protection-pricing";
@@ -181,4 +188,136 @@ test("GAP revenue enters the balance and bill of sale once, fixed cost stays in 
   assert.equal(publicProduct.coverage, "60-month loan term");
   assert.equal("cost" in publicProduct, false);
   assert.doesNotMatch(JSON.stringify(publicProduct), /INTERNAL|Altered terms/);
+});
+
+const loss: GapLossInputs = {
+  eligiblePayoffCents: 500_000,
+  insurancePaidCents: 300_000,
+  unreconciledRefundCents: 0,
+  uncoveredDeductibleCents: 0,
+  cleanTradeValueCents: 400_000,
+  currentDebtCents: 200_000,
+};
+
+test("GAP waives the $2,000 shortfall on a $5,000 payoff after a $3,000 settlement, and leaves an unpaid $500 deductible", () => {
+  assert.deepEqual(calculateGapBenefit(loss), {
+    remainingDebtCents: 200_000,
+    eligibleShortfallCents: 200_000,
+    capCents: 600_000,
+    waiverCents: 200_000,
+    borrowerBalanceCents: 0,
+  });
+  assert.deepEqual(
+    calculateGapBenefit({ ...loss, uncoveredDeductibleCents: 50_000 }),
+    {
+      remainingDebtCents: 200_000,
+      eligibleShortfallCents: 150_000,
+      capCents: 600_000,
+      waiverCents: 150_000,
+      borrowerBalanceCents: 50_000,
+    },
+  );
+});
+
+test("product credits reduce the loss once; a later customer payment preserves only the still-unpaid deductible", () => {
+  const separateCredit = calculateGapBenefit({
+    ...loss,
+    unreconciledRefundCents: 20_000,
+    currentDebtCents: 150_000,
+    uncoveredDeductibleCents: 50_000,
+  });
+  const payoffAlreadyNet = calculateGapBenefit({
+    ...loss,
+    eligiblePayoffCents: 480_000,
+    currentDebtCents: 150_000,
+    uncoveredDeductibleCents: 50_000,
+  });
+  assert.deepEqual(separateCredit, payoffAlreadyNet);
+  assert.equal(separateCredit.remainingDebtCents, 150_000);
+  assert.equal(separateCredit.waiverCents, 100_000);
+  assert.equal(separateCredit.borrowerBalanceCents, 50_000);
+  assert.equal(
+    calculateGapBenefit({ ...loss, currentDebtCents: 150_000 }).waiverCents,
+    150_000,
+  );
+});
+
+test("150% caps the final waiver, subject to actual current debt, and rounds a half-cent ceiling down", () => {
+  const election = calculateGapBenefit({
+    ...loss,
+    eligiblePayoffCents: 1_800_000,
+    insurancePaidCents: 900_000,
+    cleanTradeValueCents: 1_000_000,
+    currentDebtCents: 900_000,
+  });
+  assert.equal(election.waiverCents, 900_000); // 150% of value does not cap the original payoff.
+  const capped = calculateGapBenefit({
+    ...loss,
+    cleanTradeValueCents: 100_001,
+  });
+  assert.equal(capped.capCents, 150_001);
+  assert.equal(capped.waiverCents, 150_001);
+  assert.equal(capped.borrowerBalanceCents, 49_999);
+  assert.equal(
+    calculateGapBenefit({ ...loss, currentDebtCents: 0 }).waiverCents,
+    0,
+  );
+  assert.equal(
+    calculateGapBenefit({ ...loss, insurancePaidCents: 600_000 }).waiverCents,
+    0,
+  );
+  assert.equal(
+    calculateGapBenefit({ ...loss, unreconciledRefundCents: 250_000 })
+      .waiverCents,
+    0,
+  );
+  assert.equal(
+    calculateGapBenefit({ ...loss, uncoveredDeductibleCents: 300_000 })
+      .waiverCents,
+    0,
+  );
+  const additionalDebt = calculateGapBenefit({
+    ...loss,
+    currentDebtCents: 250_000,
+  });
+  assert.equal(additionalDebt.borrowerBalanceCents, 50_000);
+});
+
+test("GAP worksheet rejects incomplete, negative, non-cent and out-of-range figures", () => {
+  for (const field of Object.keys(loss)) {
+    for (const invalid of [
+      null,
+      undefined,
+      "",
+      NaN,
+      Infinity,
+      -1,
+      0.5,
+      Number.MAX_SAFE_INTEGER + 1,
+    ]) {
+      assert.throws(() => calculateGapBenefit({ ...loss, [field]: invalid }));
+    }
+  }
+  assert.throws(() =>
+    calculateGapBenefit({ ...loss, cleanTradeValueCents: 0 }),
+  );
+  assert.throws(() =>
+    calculateGapBenefit({
+      ...loss,
+      cleanTradeValueCents: Number.MAX_SAFE_INTEGER,
+    }),
+  );
+  assert.equal(
+    calculateGapBenefit({ ...loss, insurancePaidCents: 0, currentDebtCents: 0 })
+      .waiverCents,
+    0,
+  );
+  assert.match(
+    gapDescription,
+    /up to 150% of the vehicle’s J.D. Power Clean Trade-In Value on the date of loss/,
+  );
+  assert.match(
+    gapDescription,
+    /unpaid auto insurance deductible remains your responsibility/,
+  );
 });

@@ -69,22 +69,25 @@ export async function buildGapWaiverPdf(
     7,
   );
   body(
-    "You may purchase this waiver or finance the vehicle without it. Your credit approval, credit terms and vehicle sale terms do not depend on buying GAP. If you choose GAP, the price is included in the amount financed and the finance agreement’s interest terms apply.",
+    "GAP is voluntary. Your credit approval, credit terms and vehicle sale terms do not depend on buying it. If you choose GAP, its price is financed at your contract rate.",
   );
   heading("When the waiver applies");
   body("Original scheduled maturity: " + formatDate(t.finalDueDate) + ".");
   body(
-    "Once you sign this addendum and the finance agreement, coverage applies during the original finance term while a balance is outstanding. Coverage ends at the original scheduled maturity, earlier payoff or other termination of the finance agreement, cancellation of the waiver, or waiver of the covered loss balance. A covered loss occurring before coverage ends may still be submitted.",
+    "Coverage starts when you sign this addendum and the finance agreement. It ends at scheduled maturity, earlier payoff or other termination of the finance agreement, cancellation of the waiver, or waiver of the covered loss balance. You may still submit a loss that occurred while covered.",
   );
   body(
-    "If the covered vehicle is a total physical damage loss or an unrecovered theft and your primary auto insurer settles the total-loss claim, Drive Max agrees to waive the covered amount still owed. The waiver reduces the debt on this vehicle. You keep responsibility for any balance above the waiver. The waiver remains part of the finance agreement when the agreement is assigned, sold or transferred.",
+    "Drive Max waives covered debt after your primary auto insurer pays a claim for a total physical damage loss or unrecovered theft of the vehicle. This waiver stays with the finance agreement if it is assigned, sold or transferred.",
   );
   heading("How the covered amount is determined");
   body(
-    "Drive Max determines the vehicle’s J.D. Power trade-in value as of the date of loss using its VIN, trim, equipment, mileage and pre-loss condition. You may request a copy of the valuation or submit documentation for review. If a matching value is unavailable, contact Drive Max for a valuation review.",
+    "Start with the loan payoff as of the date of loss. Subtract applicable product refunds, payments and other credits, including the primary insurer’s net settlement. Count each amount once. If a credit already reduced the payoff, do not subtract it again.",
   );
   body(
-    "The balance eligible for GAP is the smaller of the outstanding payoff on the date of loss, after applicable credits and refunds, and 150% of that trade-in value. Subtract your insurer’s settlement credited to the loan. Drive Max waives the positive remainder, up to the amount you still owe. If the result is zero or less, no amount is waived.",
+    "Any part of the remaining balance attributable to your unpaid auto insurance deductible is your responsibility. Exclude only that amount. Drive Max waives the resulting positive balance, up to 150% of the vehicle’s J.D. Power Clean Trade-In Value on the date of loss, and never more than you still owe. You remain responsible for any balance above this benefit.",
+  );
+  body(
+    "Example: With a $5,000 payoff after product refunds and other credits, a $3,000 net insurance payment leaves $2,000. If the benefit ceiling is at least $2,000 and no deductible remains unpaid, Drive Max waives $2,000. If $500 of the same $2,000 is your unpaid deductible, Drive Max waives $1,500 and you owe $500.",
   );
   p.section("GAP claims, cancellation and election");
   p.paragraph(
@@ -99,7 +102,10 @@ export async function buildGapWaiverPdf(
       phone +
       " or write to " +
       contact +
-      ". Provide your name, VIN, date of loss, your insurer’s total-loss determination and settlement statement, and your lender’s payoff and record of the insurance credit. For an unrecovered theft, provide the insurer’s theft claim documentation. Ask Drive Max for help obtaining any missing records. Drive Max will explain the calculation and credit any covered amount to the finance agreement.",
+      ". Provide your name, VIN, loss date, and your primary insurer’s written total-loss or unrecovered-theft settlement showing the gross valuation, deductible and net payment. Include the lender’s payoff and available records of payments, product refunds and deductible amounts paid. Ask Drive Max for help obtaining records. Drive Max will show its calculation and apply any benefit to the loan.",
+  );
+  body(
+    "You may review the settlement used and request a copy of the J.D. Power valuation matched to the vehicle’s VIN, trim, equipment and mileage at loss. Contact Drive Max if a matching value is unavailable or if a valuation, payment or refund needs correction.",
   );
   heading("How to cancel and how refunds are calculated");
   body(

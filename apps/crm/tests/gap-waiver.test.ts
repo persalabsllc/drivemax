@@ -124,7 +124,7 @@ test("GAP waiver prints only for this deal’s tagged agreed financed product, a
   assert.equal(frozen.coBuyer?.address, "401 Sample Blvd, New Bern, NC 28562");
   assert.doesNotMatch(
     customerQuotePresentation(quote, customer).products[0].terms,
-    /deductible|mileage|\$299/i,
+    /\$0(?:\.00)? deductible|mileage|\$299/i,
   );
 });
 
@@ -156,7 +156,15 @@ test("optional GAP terms and separate signatures print with the actual buyer, co
     for (const leaf of [
       "$877.66",
       "36 months",
-      "150%",
+      "up to 150% of the vehicle’s J.D. Power Clean Trade-In Value on the date of loss",
+      "net settlement. Count each amount once",
+      "never more than you still owe",
+      "$5,000 payoff after product refunds",
+      "$3,000 net insurance payment leaves $2,000",
+      "no deductible remains unpaid, Drive Max waives $2,000",
+      "If $500 of the same $2,000 is your unpaid deductible, Drive Max waives $1,500 and you owe $500",
+      "gross valuation, deductible and net payment",
+      "review the settlement used",
       "date of loss",
       "30 days",
       "90 days",
@@ -170,7 +178,7 @@ test("optional GAP terms and separate signatures print with the actual buyer, co
       "252-541-0040",
     ])
       assert.ok(text.includes(leaf), leaf);
-    assert.doesNotMatch(text, /\$299\.00|deductible|claim limit per repair/);
+    assert.doesNotMatch(text, /\$299\.00|\$0(?:\.00)? deductible|claim limit per repair|smaller of the outstanding payoff/);
   } finally {
     await task.destroy();
   }

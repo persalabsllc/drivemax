@@ -9,7 +9,8 @@ import { newGapProduct } from "../lib/gap";
 import { defaultQuote, type Quote, type Workspace } from "../lib/model";
 import { productSchema } from "../lib/operations";
 import type { ProtectionContract } from "../lib/protection";
-import { ProtectionFromQuote } from "../components/ProtectionWorkspace";
+import { Desking } from "../components/Desking";
+import { FIMenu } from "../components/FIMenu";
 import { blankPerson } from "../lib/people";
 
 function sample() {
@@ -126,6 +127,39 @@ test("closed signing files use the closing snapshot and only contracts linked to
   assert.doesNotMatch(show(ws), /Preview \/ print selection sheet/);
 });
 
+test("an open deal without an agreed proposal can reprint its own issued contract under Product contracts", () => {
+  const { ws, o } = sample();
+  o.agreed_quote_id = null;
+  const contract = {
+    id: crypto.randomUUID(),
+    org_id: o.org_id,
+    customer_id: o.customer_id,
+    opportunity_id: o.id,
+    contract_number: "DM-PRIOR",
+    plan: "deluxe",
+    status: "active",
+  } as ProtectionContract;
+  ws.protection_contracts = [
+    contract,
+    {
+      ...contract,
+      id: crypto.randomUUID(),
+      opportunity_id: crypto.randomUUID(),
+      contract_number: "DM-OTHER",
+    },
+  ];
+  const html = show(ws);
+  assert.match(html, /Select an agreed proposal/);
+  assert.match(
+    html,
+    /<h3>Product contracts<\/h3>[\s\S]*Reprint Deluxe · DM-PRIOR/,
+  );
+  assert.doesNotMatch(
+    html,
+    /DM-OTHER|Prepare Sold Pack|Prepare 1 product document|Print GAP waiver/,
+  );
+});
+
 test("outside products route to the provider and a mismatched vehicle cannot open final paperwork", () => {
   const { ws, o, agreed, coverage } = sample();
   const outside = productSchema.parse({
@@ -193,6 +227,49 @@ function mixedSample() {
   return { ws, o, agreed, deluxe, gap, base, menu };
 }
 
+test("the pencil and F&I menu lead to signing, where the elected product packet can be prepared", () => {
+  const { ws, o, agreed } = mixedSample();
+  const customer = ws.customers[0];
+  const pencil = renderToStaticMarkup(
+    createElement(Desking, {
+      opportunity: o,
+      customer,
+      inventory: ws.inventory,
+      quotes: [agreed],
+      busy: false,
+      onEdit: () => {},
+      onPrint: () => {},
+      onSave: async () => ({ ok: true }),
+      onPrepareSigning: () => {},
+    }),
+  );
+  const menu = renderToStaticMarkup(
+    createElement(FIMenu, {
+      quote: agreed,
+      customer,
+      dealership: ws.org.name,
+      quotes: [agreed],
+      busy: false,
+      readOnly: false,
+      onClose: () => {},
+      onSave: async () => ({ ok: true }),
+    }),
+  );
+  for (const page of [pencil, menu]) {
+    assert.match(page, /Prepare signing documents/);
+    assert.doesNotMatch(
+      page,
+      /Selected product documents|Prepare 2 product documents|Print GAP waiver/,
+    );
+  }
+  assert.match(menu, /Preview customer menu/);
+  assert.match(menu, /Product contracts/);
+  const productSection = show(ws).match(
+    /<article><h3>Product contracts<\/h3>([\s\S]*?)<\/article>/,
+  )?.[1];
+  assert.match(productSection ?? "", /Prepare 2 product documents/);
+});
+
 test("the mixed selection counts and prepares both elected documents, regardless of whether the warranty has already issued", () => {
   const { ws, o, agreed, deluxe } = mixedSample();
   const initial = show(ws);
@@ -241,21 +318,12 @@ test("the mixed selection counts and prepares both elected documents, regardless
 test("GAP-only prints without a warranty issue step; direct mixed and unagreed selections give the appropriate next action", () => {
   const { ws, o, agreed, gap, base, menu } = mixedSample();
   o.agreed_quote_id = null;
-  const unagreed = renderToStaticMarkup(
-    createElement(ProtectionFromQuote, {
-      ws,
-      quote: agreed,
-      opportunity: o,
-      customer: ws.customers[0],
-      current: true,
-      demo: true,
-      busy: false,
-      run: async () => ({ ok: true }),
-    }),
+  const unagreed = show(ws);
+  assert.match(unagreed, /Select an agreed proposal/);
+  assert.doesNotMatch(
+    unagreed,
+    /Prepare 2 product documents|Prepare service contract separately|Print GAP waiver/,
   );
-  assert.match(unagreed, /2 selected products/);
-  assert.match(unagreed, /agreed Drive Max financed deal/);
-  assert.match(unagreed, /Prepare service contract separately/);
   o.agreed_quote_id = agreed.id;
 
   agreed.values = { ...agreed.values, fiMenu: undefined };

@@ -297,7 +297,6 @@ export function CustomerProfile({
                 quotes={ws.quotes}
                 canViewProfit={canDesk(ws.member.role)}
                 pricing={pricingForDeal(ws, o.id)}
-                protection={canDesk(ws.member.role) ? { ws, run, demo } : undefined}
                 accounting={
                   manager
                     ? ws.sales?.find(
@@ -309,7 +308,18 @@ export function CustomerProfile({
                 openMenuRequest={menuRequest}
                 onMenuHandled={() => setMenuRequest(0)}
                 onMenuChange={(open) => onNavigate?.("Desking", o.id, open)}
-                onPrepareSigning={() => setModal("signing-documents")}
+                onPrepareSigning={
+                  o.agreed_quote_id ||
+                  o.status === "sold" ||
+                  ws.protection_contracts?.some(
+                    (c) =>
+                      c.org_id === o.org_id &&
+                      c.opportunity_id === o.id &&
+                      c.customer_id === customer.id,
+                  )
+                    ? () => setModal("signing-documents")
+                    : undefined
+                }
                 persistDraft={!demo}
                 draftScope={ws.org.id + "/" + ws.member.id}
                 onAccept={(q) =>

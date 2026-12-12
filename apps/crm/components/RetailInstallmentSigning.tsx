@@ -30,6 +30,7 @@ type Props = {
   quote: Quote | null;
   representative: string;
   demo: boolean;
+  compact?: boolean;
 };
 const emptyStatus: Status = {
   issued: false,
@@ -53,6 +54,7 @@ export function RetailInstallmentSigning({
   quote,
   representative,
   demo,
+  compact = false,
 }: Props) {
   const endpoint = `/api/opportunities/${opportunity.id}/retail-installment`;
   const eligible =
@@ -232,8 +234,12 @@ export function RetailInstallmentSigning({
   if (!eligible && !history.length && !loadError) return null;
   return (
     <>
-      <article>
-        <h3>Drive Max retail installment contract</h3>
+      <article
+        aria-label={
+          compact ? "Drive Max retail installment contract" : undefined
+        }
+      >
+        {!compact && <h3>Drive Max retail installment contract</h3>}
         {eligible && !currentIssued && (
           <button
             className="btn small"
@@ -241,7 +247,10 @@ export function RetailInstallmentSigning({
             onClick={openDetails}
             disabled={!status || !!loadError}
           >
-            <FileText size={15} /> Prepare contract
+            <FileText size={15} />{" "}
+            {compact
+              ? "Prepare retail installment contract"
+              : "Prepare contract"}
           </button>
         )}
         {currentIssued &&
@@ -252,7 +261,9 @@ export function RetailInstallmentSigning({
               target="_blank"
               rel="noreferrer"
             >
-              Reprint issued contract
+              {compact
+                ? "Reprint issued retail installment contract"
+                : "Reprint issued contract"}
             </a>
           )}
         {history.map((file) => (
@@ -264,7 +275,8 @@ export function RetailInstallmentSigning({
               rel="noreferrer"
             >
               <FileText size={15} /> Reprint{" "}
-              {file.quoteId === quote?.id ? "issued" : "earlier"} contract ·{" "}
+              {file.quoteId === quote?.id ? "issued" : "earlier"}{" "}
+              {compact ? "retail installment contract" : "contract"} ·{" "}
               {new Date(file.issuedAt).toLocaleDateString("en-US", {
                 timeZone: "America/New_York",
               })}{" "}

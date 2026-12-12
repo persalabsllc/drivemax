@@ -148,7 +148,7 @@ export function ProtectionPDFPreview({
           ? "Customer prices and coverage only. No contracts have been issued."
           : draft
             ? gap
-              ? "Draft for review. The signing packet includes the buyer’s separate GAP waiver."
+              ? "Draft for review. This product packet includes the buyer’s separate GAP waiver."
               : "Draft only. Issue the contract to assign its permanent number."
             : "Open the PDF to print, or download a copy."
       }

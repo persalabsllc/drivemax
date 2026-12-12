@@ -2,7 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { PDFDocument } from "pdf-lib";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { SoldPack } from "../components/SoldPack";
 import { demoWorkspace } from "../lib/demo";
+import { fiOptionValues, newFIMenu } from "../lib/fi-menu";
+import { newGapProduct } from "../lib/gap";
+import type { FIProduct } from "../lib/operations";
 import { blankPerson } from "../lib/people";
 import {
   documentContext,
@@ -12,6 +18,100 @@ import {
   fieldKey,
 } from "../lib/documents";
 import { buildSoldPack } from "../lib/pdf-output";
+
+test("both Sold Pack previews retain financing forms and itemize elected products without offering their contracts", () => {
+  const ws = demoWorkspace();
+  const quote = ws.quotes[0];
+  const opportunity = ws.opportunities.find(
+    (o) => o.id === quote.opportunity_id,
+  )!;
+  const customer = ws.customers.find((c) => c.id === quote.customer_id)!;
+  const gap = newGapProduct(crypto.randomUUID(), 48, 900);
+  const deluxe: FIProduct = {
+    ...gap,
+    id: crypto.randomUUID(),
+    name: "Drive Max Protection Deluxe",
+    kind: "service_contract",
+    protection_plan: "deluxe",
+    gap_program: undefined,
+    price: 1738.55,
+    term_months: 24,
+    mileage_limit: 24000,
+    deductible: 250,
+  };
+  quote.values = fiOptionValues(
+    {
+      ...quote.values,
+      mode: "finance",
+      financingSource: "drive-max",
+      months: 48,
+    },
+    newFIMenu([deluxe, gap]),
+    0,
+  );
+  opportunity.status = "working";
+  opportunity.agreed_quote_id = quote.id;
+  const context = documentContext(ws, customer, opportunity);
+  const show = (variant: "without-trade" | "with-trade") =>
+    renderToStaticMarkup(
+      createElement(SoldPack, {
+        workspace: ws,
+        opportunity,
+        customer,
+        mode: "pack",
+        variant,
+        demo: true,
+        busy: false,
+        onClose: () => {},
+        run: async () => ({ ok: true }),
+      }),
+    );
+  for (const variant of ["without-trade", "with-trade"] as const) {
+    const html = show(variant);
+    assert.match(html, /Print F&amp;I selection sheet/);
+    assert.match(html, /Prepare retail installment contract/);
+    assert.match(html, /Open financing forms separately/);
+    assert.match(html, /Download PDF/);
+    assert.doesNotMatch(
+      html,
+      /Print GAP waiver|elected GAP waiver|Selected product documents|Contract selected products/,
+    );
+    const bill = soldPackForms(variant).find(
+      (form) => form.id === "bill-of-sale",
+    )!;
+    const values = formValues(bill, context, {});
+    assert.equal(values.service_contract, "1738.55");
+    assert.equal(values.gap, "900.00");
+    assert.equal(values.optional_products_total, "2638.55");
+  }
+  ws.member.role = "sales";
+  assert.match(show("without-trade"), /Open financing forms separately/);
+  assert.doesNotMatch(
+    show("without-trade"),
+    /Print F&amp;I selection sheet|Prepare retail installment contract/,
+  );
+  ws.member.role = "finance";
+  opportunity.agreed_quote_id = null;
+  assert.doesNotMatch(
+    show("without-trade"),
+    /Print F&amp;I selection sheet|Prepare retail installment contract/,
+  );
+  opportunity.status = "sold";
+  opportunity.sale_snapshot = {
+    customer,
+    quote: structuredClone(quote),
+    insurance: null,
+  };
+  ws.quotes = [];
+  assert.match(show("without-trade"), /Print F&amp;I selection sheet/);
+  assert.match(show("without-trade"), /Reprint archived paperwork/);
+  assert.match(show("without-trade"), /Prepare retail installment contract/);
+  opportunity.sale_snapshot.quote!.values.mode = "cash";
+  assert.doesNotMatch(
+    show("without-trade"),
+    /Prepare retail installment contract|Open financing forms separately/,
+  );
+});
 
 test("sold packs include the correct pages with independent sold/trade VINs and buyer/seller fields", async () => {
   const without = soldPackForms("without-trade"),

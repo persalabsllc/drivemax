@@ -1,4 +1,5 @@
 "use client";
+import dynamic from "next/dynamic";
 import { canDesk } from "../lib/permissions";
 import { useMemo, useRef, useState } from "react";
 import { ArrowLeft, Plus, ShieldCheck, FileText, Search } from "lucide-react";
@@ -34,6 +35,10 @@ import {
   protectionUsage,
 } from "../lib/protection";
 
+const DeskSigningDocuments = dynamic(() =>
+  import("./DeskSigningDocuments").then((m) => m.DeskSigningDocuments),
+);
+
 type Context = {
   ws: Workspace;
   run: ManagementRun;
@@ -67,6 +72,7 @@ export function ProtectionWorkspace(props: Context) {
     [filter, setFilter] = useState("all"),
     [selected, setSelected] = useState(""),
     [issuing, setIssuing] = useState(false),
+    [showDealDocuments, setShowDealDocuments] = useState(false),
     [printingIds, setPrintingIds] = useState<string[]>([]);
   const { ws } = props;
   const printingContracts = useMemo(
@@ -81,6 +87,18 @@ export function ProtectionWorkspace(props: Context) {
   const contracts = ws.protection_contracts ?? [],
     today = dayKey(),
     contract = contracts.find((c) => c.id === selected);
+  const deal =
+    showDealDocuments && contract
+      ? ws.opportunities.find(
+          (o) =>
+            o.id === contract.opportunity_id &&
+            o.org_id === contract.org_id &&
+            o.customer_id === contract.customer_id,
+        )
+      : undefined;
+  const buyer =
+    deal &&
+    ws.customers.find((c) => c.id === deal.customer_id && c.org_id === deal.org_id);
   const due = contracts.filter(
     (c) =>
       c.cancellation && !c.cancellation.paid_on && c.cancellation.refund > 0,
@@ -105,6 +123,9 @@ export function ProtectionWorkspace(props: Context) {
           {...props}
           contract={contract}
           onBack={() => setSelected("")}
+          onOpenDealDocuments={
+            contract.opportunity_id ? () => setShowDealDocuments(true) : undefined
+          }
         />
       ) : (
         <>
@@ -175,7 +196,7 @@ export function ProtectionWorkspace(props: Context) {
               body={
                 contracts.length
                   ? "Try a VIN or contract number, or change the status filter."
-                  : "Issue Drive Max products here, or contract all selected F&I menu products together in Desking."
+                  : "For products selected on a deal, open Product contracts in Prepare signing documents."
               }
             />
           ) : (
@@ -229,6 +250,20 @@ export function ProtectionWorkspace(props: Context) {
             onClose={() => setPrintingIds([])}
           />
         )}
+      {showDealDocuments && (
+        deal && buyer ? (
+          <DeskSigningDocuments
+            {...props}
+            customer={buyer}
+            opportunity={deal}
+            onClose={() => setShowDealDocuments(false)}
+          />
+        ) : (
+          <Modal title="Deal unavailable" onClose={() => setShowDealDocuments(false)}>
+            <p>Refresh the CRM to load the deal linked to this contract.</p>
+          </Modal>
+        )
+      )}
     </section>
   );
 }
@@ -243,13 +278,11 @@ export function ProtectionFromQuote({
   quote,
   opportunity,
   customer,
-  current,
   ...props
 }: Context & {
   quote: Quote;
   opportunity: Opportunity;
   customer: Customer;
-  current: boolean;
 }) {
   const [issuing, setIssuing] = useState<ProductIssueSelection | null>(null);
   const [printing, setPrinting] = useState<
@@ -313,13 +346,13 @@ export function ProtectionFromQuote({
   );
   const serviceWarning =
     sold && unconfirmed
-      ? "The closing record has no confirmed service contract selection. Check the signed originals in the Sold Pack archive."
-      : !current || unconfirmed
+      ? "The closing record has no confirmed service contract selection. Check the signed originals in this deal’s file."
+      : unconfirmed
         ? "Save the current figures and record the buyer’s choice in the F&I menu before preparing the packet."
         : changed
           ? "An issued contract differs from the selection or was canceled. Check its contract record before preparing the packet."
           : sold && pending.length
-            ? "Some selected contracts were not issued before closing. Check the signed originals in the Sold Pack archive."
+            ? "Some selected contracts were not issued before closing. Check the signed originals in this deal’s file."
             : "";
   const issueWarning = serviceWarning || gapError || "";
   const viewed = contracts.find((c) => c.id === viewId);
@@ -369,7 +402,7 @@ export function ProtectionFromQuote({
           ? "Print GAP waiver"
           : `${pending.length ? "Prepare" : "Print"} ${selected.length} product ${selected.length === 1 ? "document" : "documents"}`}
       </button>
-      {gap && !gapOnly && issueWarning && current && (
+      {gap && !gapOnly && issueWarning && (
         <button
           type="button"
           className="btn small"
@@ -434,7 +467,7 @@ export function ProtectionFromQuote({
         pending.length > 0 && (
           <p role="status">Loading the issued documents…</p>
         )}
-      {(showFinal || (printing === "gap" && gap && current)) && (
+      {(showFinal || (printing === "gap" && gap)) && (
         <ProtectionPDFPreview
           contracts={printing === "gap" ? undefined : contracts}
           gap={printing === "contracts" ? undefined : gap}
@@ -458,8 +491,13 @@ export function ProtectionFromQuote({
 function ProtectionDetail({
   contract: c,
   onBack,
+  onOpenDealDocuments,
   ...props
-}: Context & { contract: ProtectionContract; onBack?: () => void }) {
+}: Context & {
+  contract: ProtectionContract;
+  onBack?: () => void;
+  onOpenDealDocuments?: () => void;
+}) {
   const [action, setAction] = useState<"cancel" | "claim" | "refund" | null>(
       null,
     ),
@@ -504,10 +542,10 @@ function ProtectionDetail({
           <button
             className="btn primary"
             type="button"
-            onClick={() => setPdf("contract")}
+            onClick={onOpenDealDocuments ?? (() => setPdf("contract"))}
           >
             <FileText size={16} />
-            Print contract
+            {onOpenDealDocuments ? "Open deal product contracts" : "Print contract"}
           </button>
         }
       />
@@ -610,7 +648,7 @@ function ProtectionDetail({
         </section>
       )}
       <div className="ops-actions">
-        {packet.length > 1 && (
+        {!onOpenDealDocuments && packet.length > 1 && (
           <button
             type="button"
             className="btn"

@@ -141,88 +141,92 @@ export function DeskSigningDocuments({
                   <p>
                     {open
                       ? "To print a selection sheet, record the customer’s choice in F&I and agree to that proposal."
-                      : "The closing record has no final F&I selection sheet. Check the signed originals in the Sold Pack archive."}
+                      : "The closing record has no final F&I selection sheet. Check the signed originals in this deal’s file."}
                   </p>
                 )}
-              </article>
-              <article>
-                <h3>Product contracts</h3>
-                {showProducts && (
-                  <ProtectionFromQuote
-                    key={quote.id}
-                    ws={ws}
-                    demo={demo}
-                    busy={busy}
-                    run={run}
-                    quote={quote}
-                    opportunity={opportunity}
-                    customer={customer}
-                    current
-                  />
-                )}
-                {!showProducts && outside.length > 0 && (
-                  <p>
-                    Use the provider’s contract for{" "}
-                    {outside.map((p) => customerFIProduct(p).name).join(", ")}.
-                  </p>
-                )}
-                {!showProducts && !issued.length && !selectedGap && (
-                  <p>
-                    {open && hasSelection && !driveMax.length && !outside.length
-                      ? "No optional product contracts are needed for this selection."
-                      : "No issued Drive Max contracts are linked to this deal."}
-                  </p>
-                )}
-                {historical.length > 0 && (
-                  <>
-                    {showProducts && <p>Previously issued for this deal</p>}
-                    <div className="ops-actions">
-                      {historical.map((c) => (
-                        <button
-                          type="button"
-                          className="btn small"
-                          key={c.id}
-                          onClick={() => setReprint(c.id)}
-                        >
-                          Reprint {protectionPlans[c.plan]} ·{" "}
-                          {c.contract_number}
-                          {c.status === "canceled" ? " · Canceled" : ""}
-                        </button>
-                      ))}
-                      {!open && issued.length > 1 && (
-                        <button
-                          type="button"
-                          className="btn small"
-                          onClick={() => setReprint("all")}
-                        >
-                          {selectedGap ? "Reprint all issued service contracts" : "Reprint all issued contracts"}
-                        </button>
-                      )}
-                    </div>
-                  </>
-                )}
-              </article>
-              <article>
-                <h3>Sold Pack</h3>
-                <p>
-                  {open
-                    ? pack === "with-trade"
-                      ? "Includes trade-in and payoff forms."
-                      : "Vehicle sale without a trade-in."
-                    : "Open this deal’s archived signed originals and generated packets."}
-                </p>
-                <button
-                  type="button"
-                  className="btn primary small"
-                  onClick={() => setPreview("pack")}
-                >
-                  <FileText size={15} />{" "}
-                  {open
-                    ? `Prepare Sold Pack ${pack === "with-trade" ? "with trade" : "without trade"}`
-                    : "Open Sold Pack archive"}
-                </button>
               </article>
             </>
+          )}
+          {(!open || quote || issued.length > 0) && (
+            <article>
+              <h3>Product contracts</h3>
+              {showProducts && (
+                <ProtectionFromQuote
+                  key={quote.id}
+                  ws={ws}
+                  demo={demo}
+                  busy={busy}
+                  run={run}
+                  quote={quote}
+                  opportunity={opportunity}
+                  customer={customer}
+                />
+              )}
+              {!showProducts && outside.length > 0 && (
+                <p>
+                  Use the provider’s contract for{" "}
+                  {outside.map((p) => customerFIProduct(p).name).join(", ")}.
+                </p>
+              )}
+              {!showProducts && !issued.length && !selectedGap && (
+                <p>
+                  {open && hasSelection && !driveMax.length && !outside.length
+                    ? "No optional product contracts are needed for this selection."
+                    : "No issued Drive Max contracts are linked to this deal."}
+                </p>
+              )}
+              {historical.length > 0 && (
+                <>
+                  {showProducts && <p>Previously issued for this deal</p>}
+                  <div className="ops-actions">
+                    {historical.map((c) => (
+                      <button
+                        type="button"
+                        className="btn small"
+                        key={c.id}
+                        onClick={() => setReprint(c.id)}
+                      >
+                        Reprint {protectionPlans[c.plan]} · {c.contract_number}
+                        {c.status === "canceled" ? " · Canceled" : ""}
+                      </button>
+                    ))}
+                    {!open && issued.length > 1 && (
+                      <button
+                        type="button"
+                        className="btn small"
+                        onClick={() => setReprint("all")}
+                      >
+                        {selectedGap
+                          ? "Reprint all issued service contracts"
+                          : "Reprint all issued contracts"}
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
+            </article>
+          )}
+          {(!open || quote) && (
+            <article>
+              <h3>Sold Pack</h3>
+              <p>
+                {open
+                  ? pack === "with-trade"
+                    ? "Includes trade-in and payoff forms."
+                    : "Vehicle sale without a trade-in."
+                  : "Open this deal’s archived signed originals and generated packets."}
+              </p>
+              <button
+                type="button"
+                className="btn primary small"
+                onClick={() => setPreview("pack")}
+              >
+                <FileText size={15} />{" "}
+                {open
+                  ? `Prepare Sold Pack ${pack === "with-trade" ? "with trade" : "without trade"}`
+                  : "Open Sold Pack archive"}
+              </button>
+            </article>
           )}
         </div>
       </Modal>

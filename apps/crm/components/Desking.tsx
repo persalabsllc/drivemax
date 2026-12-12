@@ -58,9 +58,6 @@ import { DeskingProfit } from "./DeskingProfit";
 import { LenderFinance } from "./LenderFinance";
 import { FIProducts } from "./FIProducts";
 import { gapEligible } from "../lib/gap";
-import { ProtectionFromQuote } from "./ProtectionWorkspace";
-import type { Workspace } from "../lib/model";
-import type { ManagementRun } from "./ServiceWorkspace";
 import { productsTotal, type DealAccounting } from "../lib/operations";
 import { FIMenu } from "./FIMenu";
 import { FIMenuPrint } from "./FIMenuPrint";
@@ -91,7 +88,6 @@ type DeskingProps = {
   dealership?: string;
   canViewProfit?: boolean;
   accounting?: DealAccounting;
-  protection?: { ws: Workspace; run: ManagementRun; demo: boolean };
 } & (
   | {
       quick?: undefined;
@@ -146,7 +142,6 @@ export function Desking({
   dealership = "Drive Max Used Cars",
   canViewProfit = false,
   accounting,
-  protection,
   pricing,
 }: DeskingProps) {
   const [view, setView] = useState<"pencil" | "history">("pencil");
@@ -315,12 +310,6 @@ export function Desking({
     latest &&
     fiPresentationKey(latest.values) === fiPresentationKey(currentQuote.values);
   const acceptanceCurrent = figuresCurrent && fiSelectionMatches(latest.values);
-  const canIssueFromPencil =
-    !!figuresCurrent &&
-    (!latest.values.fiMenu || !!acceptanceCurrent) &&
-    (readOnly ||
-      !opportunity?.agreed_quote_id ||
-      opportunity.agreed_quote_id === latest?.id);
   function quickAction(action: "onPrint" | "onCreate") {
     if (!quick || !form.current?.reportValidity()) return;
     if (!taxReady) {
@@ -462,7 +451,7 @@ export function Desking({
             Proposal history ({saved.length})
           </button>
         )}
-        {opportunity?.status === "sold" && onPrepareSigning && (
+        {onPrepareSigning && (
           <button type="button" className="btn" onClick={onPrepareSigning}>
             Prepare signing documents
           </button>
@@ -528,19 +517,6 @@ export function Desking({
           quotes={quotes}
           busy={busy}
           readOnly={readOnly}
-          contracting={
-            protection && latest && opportunity && customer && acceptanceCurrent ? (
-              <ProtectionFromQuote
-                key={latest.id}
-                {...protection}
-                opportunity={opportunity}
-                customer={customer}
-                busy={busy}
-                quote={latest}
-                current={canIssueFromPencil}
-              />
-            ) : undefined
-          }
           onClose={() => {
             setMenuOpen(false);
             onMenuChange?.(false);
@@ -1181,18 +1157,6 @@ export function Desking({
                         </div>
                       )}
 
-                      {!menuOpen && protection && latest && opportunity && customer && (
-                        <ProtectionFromQuote
-                          key={latest.id}
-                          {...protection}
-                          opportunity={opportunity}
-                          customer={customer}
-                          busy={busy}
-                          quote={latest}
-                          current={canIssueFromPencil}
-                        />
-                      )}
-
                       <fieldset
                         className="quote-presentation"
                         disabled={readOnly}
@@ -1484,19 +1448,16 @@ export function Desking({
                       F&amp;I menu
                     </button>
                   )}
-                  {!quick &&
-                    (opportunity?.agreed_quote_id ||
-                      opportunity?.status === "sold") &&
-                    onPrepareSigning && (
-                      <button
-                        type="button"
-                        className="btn pencil-signing"
-                        onClick={onPrepareSigning}
-                      >
-                        <FileText size={15} />
-                        Prepare signing documents
-                      </button>
-                    )}
+                  {!quick && onPrepareSigning && (
+                    <button
+                      type="button"
+                      className="btn pencil-signing"
+                      onClick={onPrepareSigning}
+                    >
+                      <FileText size={15} />
+                      Prepare signing documents
+                    </button>
+                  )}
                   {!readOnly && opportunity?.agreed_quote_id && onReview && (
                     <button
                       type="button"

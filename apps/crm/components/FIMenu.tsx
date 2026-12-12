@@ -1,6 +1,6 @@
 "use client";
 import { priceProduct, type ProductPricing } from "../lib/protection-pricing";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { Printer, SlidersHorizontal, Check, Save } from "lucide-react";
 import {
   type Customer,
@@ -16,7 +16,6 @@ import {
   newFIMenu,
   withoutGapMenu,
   cloneFIMenu,
-  fiPresentationKey,
   type FIMenu as Menu,
   type FIChoice,
 } from "../lib/fi-menu";
@@ -36,7 +35,6 @@ export function FIMenu({
   readOnly,
   onClose,
   onSave,
-  contracting,
   pricing,
 }: {
   quote: PrintableQuote;
@@ -47,7 +45,6 @@ export function FIMenu({
   readOnly: boolean;
   onClose: () => void;
   onSave: (menu: Menu, choice: FIChoice | null) => Promise<{ ok: boolean }>;
-  contracting?: ReactNode;
   pricing?: ProductPricing;
 }) {
   const [menuDraft, setMenu] = useState<Menu>(() =>
@@ -144,8 +141,6 @@ export function FIMenu({
       }}
     >
       <div className="fi-menu-builder">
-        {fiPresentationKey({ ...quote.values, fiMenu: menu }) ===
-          fiPresentationKey(quote.values) && contracting}
         <div className="fi-builder-toolbar">
           <div>
             <span className="eyebrow">WITHOUT OPTIONAL PRODUCTS</span>
@@ -374,9 +369,10 @@ export function FIMenu({
               <p>
                 Applying an option saves a new Desking version and updates the
                 bill-of-sale amounts. Print the final acceptance from Desking
-                for the customer’s signature.
-                {menu.products.some((p) => p.gap_program) &&
-                  " A buyer purchasing GAP also signs the GAP waiver addendum in the Sold Pack."}
+                for the customer’s signature. After agreeing to the proposal,
+                open <strong>Prepare signing documents</strong> and choose{" "}
+                <strong>Product contracts</strong> for the buyer’s elected
+                coverage.
               </p>
               <small>
                 Save menu keeps the offered options and leaves the current deal

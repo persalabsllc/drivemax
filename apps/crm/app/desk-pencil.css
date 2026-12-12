@@ -364,6 +364,13 @@
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+.pencil-draft-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 4px 0 12px;
+}
 .pencil-save-state {
   margin: 0;
   color: var(--pencil-secondary);

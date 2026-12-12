@@ -89,6 +89,7 @@ import { CustomerProfile } from "./CustomerProfile";
 import { CustomerForm } from "./CustomerForm";
 import { InventoryView, InventoryForm } from "./Inventory";
 import { Desking } from "./Desking";
+import { WorkingDeskDrafts } from "./WorkingDeskDrafts";
 import { QuickQuote } from "./QuickQuote";
 import { PriceQuotePrint } from "./PriceQuotePrint";
 import { ConversationsInbox } from "./ConversationsInbox";
@@ -215,6 +216,7 @@ export default function CRM({
     }
     document.addEventListener("keydown",keys);return ()=>{document.removeEventListener("keydown",keys);menuButton.current?.focus();};
   },[mobileNav,smallScreen]);
+  const [deskPencilFocus] = useState(() => new Map<string, { proposal: string; history: string }>());
   const workspaceRef = useRef(ws);
   const settingsGuard = useRef<(() => boolean) | null>(null);
   const lastRoute = useRef<{url: string; position: number; state: History["state"]} | null>(null);
@@ -1291,6 +1293,17 @@ export default function CRM({
                   }}
                 />
               )}
+            {view === "Desking" && canDesk(ws.member.role) && !quickQuoteOpen && !customer && (
+              <WorkingDeskDrafts key={ws.org.id + "/" + ws.member.id} ws={ws} demo={demo} onResume={key => {
+                if (key === "quick") {
+                  setError("");
+                  setQuickQuoteOpen(true);
+                } else {
+                  const deal = ws.opportunities.find(o => o.id === key && opportunityOpen(o));
+                  if (deal) openCustomerId(deal.customer_id, deal.id, "Desking");
+                }
+              }}/>
+            )}
             {view === "Desking" &&
               canDesk(ws.member.role) &&
               !quickQuoteOpen && (
@@ -1502,6 +1515,7 @@ export default function CRM({
       )}
       {customer && (
         <CustomerProfile
+          pencilFocus={deskPencilFocus}
           key={customer.id + ":" + profileNewOpportunity + ":" + profileVersion}
           initialNewOpportunity={profileNewOpportunity}
           ws={ws}

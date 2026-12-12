@@ -105,8 +105,9 @@ type DeskingProps = {
     }
   | {
       quick: {
+        conversionId: string;
         onPrint: (q: QuickQuoteInput) => void;
-        onCreate: (q: QuickQuoteInput) => void;
+        onCreate: (q: QuickQuoteInput, conversionId: string) => void;
       };
       customer?: never;
       opportunity?: never;
@@ -201,6 +202,7 @@ export function Desking({
         ? vehicleName(startingVehicle) || opportunity?.vehicle_interest || ""
         : opportunity?.vehicle_interest || "",
       quickInventory: "",
+      ...(quick ? { quickConversionId: quick.conversionId } : {}),
     },
     !readOnly && persistDraft,
   );
@@ -317,7 +319,15 @@ export function Desking({
       return;
     }
     setLocalError("");
-    quick[action](result.data);
+    if (action === "onPrint") {
+      quick.onPrint(result.data);
+      return;
+    }
+    // A restored estimate must retry the same conversion after a lost response.
+    const conversionId = recovery.data.quickConversionId ?? quick.conversionId;
+    if (!recovery.edited || !recovery.data.quickConversionId)
+      recovery.change({ quickConversionId: conversionId });
+    quick.onCreate(result.data, conversionId);
   }
   function checkFigures() {
     if (!taxReady) {
@@ -557,6 +567,20 @@ export function Desking({
             Proposal history <span>{saved.length}</span>
           </button>
         </nav>
+      )}
+      {!readOnly && (
+        <div className="pencil-draft-status">
+          <span className="pencil-save-state" role="status">
+            {recovery.loading ? "Loading working draft…" : recovery.status ||
+              (latest ? proposalLabel(saved, latest.id) + " saved" : persistDraft ? "Working draft autosaves" : "Working draft · this tab")}
+          </span>
+          {recovery.retry && <button type="button" className="text-btn" onClick={recovery.retry}>Retry draft sync</button>}
+          {recovery.resolve && <>
+            <button type="button" className="text-btn" onClick={() => recovery.resolve?.(false)}>{recovery.remoteWasCleared ? "Use starting figures" : "Use other tab’s copy"}</button>
+            <button type="button" className="text-btn" onClick={() => recovery.resolve?.(true)}>Keep my figures</button>
+          </>}
+          {recovery.recoverEarlier && <button type="button" className="text-btn" onClick={recovery.recoverEarlier}>Recover earlier working draft</button>}
+        </div>
       )}
       {view === "history" ? (
         <section className="pencil-history" aria-label="Proposal history">
@@ -1363,25 +1387,6 @@ export function Desking({
                       <dd>{fullMoney(productsTotal(values))}</dd>
                     </div>
                   </dl>
-                  {!readOnly && (
-                    <p className="pencil-save-state" role="status">
-                      {recovery.loading
-                        ? "Loading working draft…"
-                        : recovery.status ||
-                          (latest
-                            ? proposalLabel(saved, latest.id) + " saved"
-                            : "Working draft")}
-                    </p>
-                  )}
-                  {recovery.recoverEarlier && (
-                    <button
-                      type="button"
-                      className="btn small"
-                      onClick={recovery.recoverEarlier}
-                    >
-                      Recover earlier working draft
-                    </button>
-                  )}
                   {localError && (
                     <p className="form-error" role="alert">
                       {localError}

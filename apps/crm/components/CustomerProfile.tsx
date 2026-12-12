@@ -89,6 +89,7 @@ export function CustomerProfile({
   onOpenCustomer,
   initialTab = "Activity",
   initialOpportunityId,
+  pencilFocus,
   initialNewOpportunity = false,
   onNavigate,
   onBackToCustomer,
@@ -105,6 +106,7 @@ export function CustomerProfile({
   onOpenCustomer?: (customer: Customer, opportunityId?: string | null) => void;
   initialTab?: Tab;
   initialOpportunityId?: string | null;
+  pencilFocus: Map<string, { proposal: string; history: string }>;
   initialNewOpportunity?: boolean;
   onNavigate?: (tab: string, opportunityId: string | null, deskMenu?: boolean) => void;
   onBackToCustomer: (opportunityId: string) => void;
@@ -162,7 +164,6 @@ export function CustomerProfile({
     initialTab === "Desking" && typeof window !== "undefined" &&
     new URLSearchParams(window.location.search).get("desk") === "fi-menu" ? 1 : 0
   );
-  const [workingQuote, setWorkingQuote] = useState<{opportunityId: string; id: string} | null>(null);
   const [pencilRestore, setPencilRestore] = useState(0);
   const deskTrigger = useRef<HTMLButtonElement>(null);
   const menuTrigger = useRef<HTMLButtonElement>(null);
@@ -182,6 +183,18 @@ export function CustomerProfile({
       (v) => v.customer_id === customer.id && !v.departed_at,
     ),
     activities = customerActivity(ws, customer.id);
+  const quoteIds = o ? ws.quotes.filter(q => q.opportunity_id === o.id).map(q => q.id) : [];
+  const quoteHistory = quoteIds.sort().join(",");
+  const focusKey = [ws.org.id, ws.member.id, selected].join("/");
+  const previousPencil = pencilFocus.get(focusKey);
+  const workingQuoteId = previousPencil?.history === quoteHistory ? previousPencil.proposal : undefined;
+  function focusPencil(proposal: string) {
+    // Remember which version was opened across a trip to the buyer's profile.
+    // A later proposal from another desk still follows the usual recovery prompt.
+    const history = quoteIds.includes(proposal) ? quoteHistory : [...quoteIds, proposal].sort().join(",");
+    pencilFocus.set(focusKey, { proposal, history });
+    setPencilRestore(n => n + 1);
+  }
   const requestedTestDrive =
     o &&
     ws.tasks.some(
@@ -267,23 +280,16 @@ export function CustomerProfile({
               {error && <p className="form-error" role="alert">{error}</p>}
               <Desking
                 actionSlot={actions}
-                workingQuoteId={workingQuote?.opportunityId === o.id ? workingQuote.id : undefined}
-                onOpenPencil={q => {
-                  setWorkingQuote({opportunityId: o.id, id: q.id});
-                  setPencilRestore(n => n + 1);
-                }}
+                workingQuoteId={workingQuoteId}
+                onOpenPencil={q => focusPencil(q.id)}
                 dealership={ws.org.name}
                 key={[
                   o.id,
                   o.updated_at,
                   o.agreed_quote_id,
-                  workingQuote?.opportunityId === o.id ? workingQuote.id : "",
+                  workingQuoteId || "",
                   pencilRestore,
-                  ws.quotes
-                    .filter((q) => q.opportunity_id === o.id)
-                    .map((q) => q.id)
-                    .sort()
-                    .join(","),
+                  quoteHistory,
                 ].join(":")}
                 customer={effective}
                 opportunity={o}
@@ -321,7 +327,7 @@ export function CustomerProfile({
                 onSave={async (p) => {
                   const result = await run(p, "Proposal saved");
                   if (result.ok && result.id && p.type === "save_quote") {
-                    setWorkingQuote({opportunityId: o.id, id: result.id});
+                    focusPencil(result.id);
                   }
                   return result;
                 }}

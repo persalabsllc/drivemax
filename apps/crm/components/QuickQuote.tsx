@@ -41,8 +41,13 @@ export function QuickQuote({
 }) {
   const convertedOpportunity = useRef<string | undefined>(undefined);
   const clearDraft = useRef<(() => Promise<boolean>) | null>(null);
-  const [conversion, setConversion] = useState<QuickQuoteInput | null>(null);
-  const [id, setId] = useState(() => crypto.randomUUID());
+  const [conversion, setConversion] = useState<{
+    id: string;
+    quote: QuickQuoteInput;
+  } | null>(null);
+  const [initialConversionId, setInitialConversionId] = useState(() =>
+    crypto.randomUUID(),
+  );
   const [revision, setRevision] = useState(0);
   async function convert(command: Parameters<typeof onCreate>[0]) {
     const result = await onCreate(command);
@@ -66,7 +71,7 @@ export function QuickQuote({
               return;
             if (!(await clearDraft.current?.())) return;
             setRevision(revision + 1);
-            setId(crypto.randomUUID());
+            setInitialConversionId(crypto.randomUUID());
             onClearError();
           }}
         >
@@ -84,10 +89,11 @@ export function QuickQuote({
         canViewProfit={canDesk(ws.member.role)}
         busy={busy}
         quick={{
+          conversionId: initialConversionId,
           onPrint: (q) => onPrint(printableQuickQuote(q, ws.inventory)),
-          onCreate: (q) => {
+          onCreate: (quote, id) => {
             onClearError();
-            setConversion(q);
+            setConversion({ quote, id });
           },
         }}
       />
@@ -114,10 +120,10 @@ export function QuickQuote({
             onUseExisting={(customerId, source) =>
               convert({
                 type: "convert_quick_quote_existing",
-                id,
+                id: conversion.id,
                 customer_id: customerId,
                 source,
-                quote: conversion,
+                quote: conversion.quote,
               })
             }
             ws={ws}
@@ -126,9 +132,9 @@ export function QuickQuote({
             submit={async (customer) => {
               return await convert({
                 type: "convert_quick_quote",
-                id,
+                id: conversion.id,
                 customer,
-                quote: conversion,
+                quote: conversion.quote,
               });
             }}
           />

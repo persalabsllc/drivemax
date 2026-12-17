@@ -162,6 +162,7 @@ export default function RootLayout({
             <div className="footer-column">
               <h2>Dealership</h2>
               <Link href="/about">About Drive Max</Link>
+              <Link href="/promise">The Drive Max Promise</Link>
               <Link href="/reviews">Customer reviews</Link>
               <Link href="/about/staff">Meet the staff</Link>
               <Link href="/about/employment">Employment</Link>

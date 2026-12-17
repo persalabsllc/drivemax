@@ -1,0 +1,155 @@
+.hero {
+  background:
+    radial-gradient(ellipse at 80% 10%, #163f70, transparent 65%),
+    var(--navy-950);
+  color: white;
+}
+.intro,
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: clamp(36px, 7vw, 100px);
+  align-items: center;
+}
+.intro,
+.section {
+  padding-block: clamp(40px, 5vw, 72px);
+}
+.hero h1 {
+  font-size: clamp(46px, 6vw, 78px);
+  font-weight: 900;
+  line-height: 1.02;
+  letter-spacing: -0.055em;
+  margin: 14px 0 24px;
+}
+.hero em {
+  color: #ff5864;
+  display: block;
+}
+.hero p,
+.lead,
+.aftercare p {
+  margin: 0 0 18px;
+  max-width: 68ch;
+  color: #dce8f7;
+  font-size: clamp(17px, 1.4vw, 19px);
+  line-height: 1.65;
+}
+.signature {
+  display: grid;
+  font-size: 14px;
+  color: #bedaef;
+}
+.signature strong {
+  color: white;
+  font-size: 18px;
+}
+.jump {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 18px;
+  min-height: 44px;
+  color: var(--brand-yellow);
+  font-weight: 750;
+}
+.jump:hover {
+  text-decoration: underline;
+}
+.portrait {
+  width: 100%;
+  max-width: 400px;
+  height: auto;
+  border-radius: var(--radius-lg);
+  box-shadow: 10px 10px 0 #2165ae;
+  justify-self: center;
+}
+.section h2 {
+  max-width: 30ch;
+  color: var(--navy-900);
+  font-size: clamp(32px, 3.4vw, 46px);
+  font-weight: 850;
+  line-height: 1.1;
+  letter-spacing: -0.045em;
+  margin: 12px 0 18px;
+}
+.section p,
+.records dd {
+  color: #43566e;
+}
+.checklist {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: clamp(28px, 6vw, 80px);
+  list-style: none;
+  margin: 32px 0 0;
+  padding: 0;
+}
+.checklist li {
+  display: flex;
+  gap: 18px;
+  padding: 22px 0;
+  border-top: 1px solid var(--line);
+}
+.checklist svg {
+  flex: none;
+  color: var(--blue-700);
+  margin-top: 3px;
+}
+.checklist h3,
+.records dt {
+  font-size: 20px;
+  line-height: 1.35;
+  margin: 0;
+  color: var(--navy-900);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.checklist p,
+.records dd {
+  margin: 6px 0 0;
+}
+.paperwork {
+  background: var(--surface-alt);
+}
+.split {
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  align-items: start;
+}
+.records {
+  margin: 0;
+  display: grid;
+  gap: 22px;
+}
+.aftercare p {
+  max-width: 76ch;
+}
+@media (max-width: 760px) {
+  .intro,
+  .checklist,
+  .split {
+    grid-template-columns: 1fr;
+  }
+  .intro {
+    display: flex;
+    flex-direction: column-reverse;
+    align-items: flex-start;
+    gap: 22px;
+  }
+  .portrait {
+    width: 88px;
+    border-radius: 50%;
+    box-shadow: 4px 4px 0 #2165ae;
+  }
+  .checklist {
+    margin-top: 22px;
+  }
+  .checklist li {
+    gap: 14px;
+    padding: 18px 0;
+  }
+  .checklist h3,
+  .records dt {
+    font-size: 18px;
+  }
+}

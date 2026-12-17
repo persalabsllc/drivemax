@@ -24,6 +24,7 @@ test("analytics only accepts safe public routes and strips sensitive URL parts",
   ])
     assert.equal(activityPath(path), null);
   assert.equal(activityPath("/"), "/");
+  assert.equal(activityPath("/promise?source=ad#checklist"), "/promise");
   assert.equal(activityPath("/about/staff/"), "/about/staff");
   assert.equal(
     activityPath("/warranty?email=private#optional-protection"),

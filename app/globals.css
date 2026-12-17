@@ -186,6 +186,8 @@ main[id], main [id] { scroll-margin-top: 172px; }
 .hero-lead { max-width: 660px; margin: 0; color: #c8d7e8; font-size: clamp(17px, 1.6vw, 20px); line-height: 1.65; }
 .button-row { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 22px; }
 .hero-trust { max-width: 600px; display: flex; align-items: flex-start; gap: 11px; margin-top: 20px; color: #aebfd2; font-size: 14px; }
+a.hero-trust { width: fit-content; color: #e0edff; align-items: center; min-height: 44px; margin-top: 12px; }
+a.hero-trust:hover strong { text-decoration: underline; text-underline-offset: 4px; }
 .hero-trust svg { flex: 0 0 auto; color: #7fbfff; margin-top: 1px; }
 .hero-media { min-height: 485px; position: relative; overflow: hidden; border: 1px solid rgba(255,255,255,.16); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); }
 .hero-media > img { object-fit: cover; }
@@ -589,6 +591,7 @@ main[id], main [id] { scroll-margin-top: 172px; }
 .hero-brand-panel h2 { margin: 0; font-size: clamp(24px, 3vw, 32px); line-height: 1.15; letter-spacing: -.03em; }
 .hero-brand-panel p { color: #c8d7e8; max-width: 390px; font-size: 15px; }
 .hero-brand-panel .button { margin-top: 12px; }
+.purchase-promise > .button { margin-top: 22px; }
 .purchase-promise ul { list-style: none; display: grid; gap: 18px; padding: 0; margin: 24px 0 0; }
 .purchase-promise li { display: flex; gap: 14px; align-items: flex-start; }
 .purchase-promise li > svg { flex: 0 0 25px; color: #8fc5ff; margin-top: 3px; }

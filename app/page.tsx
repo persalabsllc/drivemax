@@ -54,9 +54,9 @@ export default async function Home() {
               Reliable vehicles <span>you can afford.</span>
             </h1>
             <p className="hero-lead">
-              Find a high-quality used vehicle in New Bern with friendly people,
-              clear answers, and financing options. We’re here to make your next
-              purchase smooth, transparent, and fun.
+              Everybody deserves a good car. We’ll help you find one that fits
+              your life and your budget, right here in New Bern. And when you
+              need us after the sale, we’re still here.
             </p>
             <div className="button-row">
               <Link className="button button-primary" href="/inventory">
@@ -69,13 +69,11 @@ export default async function Home() {
                 Tell us what you need
               </Link>
             </div>
-            <div className="hero-trust">
+            <Link className="hero-trust" href="/promise">
               <BadgeCheck aria-hidden="true" size={21} />
-              <span>
-                Quality vehicles, clear pricing, and personal service from first
-                hello to the road ahead.
-              </span>
-            </div>
+              <strong>Read the Drive Max Promise</strong>
+              <ArrowRight aria-hidden="true" size={18} />
+            </Link>
           </div>
           {homepageVehicles.length ? (
             <HomepageInventory vehicles={homepageVehicles} />

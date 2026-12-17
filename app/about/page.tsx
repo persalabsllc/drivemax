@@ -83,7 +83,7 @@ export default async function AboutPage() {
         </div>
         <div className="container family-promise">
           <aside className="story-highlight purchase-promise">
-            <span>The Drive Max promise</span>
+            <span>The Drive Max Promise</span>
             <strong>
               Peace of mind with your next set of keys.
             </strong>
@@ -123,6 +123,9 @@ export default async function AboutPage() {
                 </div>
               </li>
             </ul>
+            <Link className="button button-ghost" href="/promise">
+              See our full checklist <ArrowRight aria-hidden="true" size={17} />
+            </Link>
           </aside>
         </div>
       </section>

@@ -44,6 +44,11 @@ export const PUBLIC_PAGES = [
     description: "Our family-owned dealership and approach to service.",
   },
   {
+    path: "/promise",
+    label: "The Drive Max Promise",
+    description: "Our vehicle checklist, service records and support after the sale.",
+  },
+  {
     path: "/warranty",
     label: "Warranty & protection",
     description:

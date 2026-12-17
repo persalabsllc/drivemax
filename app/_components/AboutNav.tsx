@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ChevronDown } from "lucide-react";
 
 const links = [
+  { href: "/promise", label: "The Drive Max Promise" },
   { href: "/reviews", label: "Customer reviews" },
   { href: "/about/staff", label: "Meet the staff" },
   { href: "/about/employment", label: "Employment" },

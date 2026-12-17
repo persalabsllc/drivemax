@@ -131,8 +131,8 @@ export default async function Home() {
           <Link href="/payments" className="quick-action">
             <CreditCard aria-hidden="true" />
             <span>
-              <strong>Already a customer?</strong>
-              <small>Get help with your Drive Max account</small>
+              <strong>Make a payment</strong>
+              <small>Pay by card through Stripe</small>
             </span>
             <ArrowRight aria-hidden="true" />
           </Link>

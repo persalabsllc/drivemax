@@ -54,7 +54,7 @@ export default function MobileNav() {
           className="button button-small button-outline mobile-payment"
           onClick={closeMenu}
         >
-          Payment help
+          Make a payment
         </Link>
       </nav>
     </details>

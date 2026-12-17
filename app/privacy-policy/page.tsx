@@ -22,7 +22,7 @@ export default function PrivacyPolicy() {
       <section className="page-section">
         <article className="container policy-copy">
           <p className="policy-updated">
-            Effective and last updated: October 31, 2026
+            Effective October 31, 2026. Last updated December 17, 2026.
           </p>
           <p>
             This policy covers drivemaxusedcars.com, inquiries submitted through
@@ -48,6 +48,15 @@ export default function PrivacyPolicy() {
             device information, pages requested, and request times for site
             operation, security, and troubleshooting. Abuse-prevention checks
             use hashed request identifiers.
+          </p>
+
+          <h2>Online payments</h2>
+          <p>
+            When you <Link href="/payments">make a payment</Link>, Stripe
+            collects your payment amount, reference number, email address and
+            card details on its checkout page. We use the payment record and
+            reference number to match the payment to your account. Our website
+            does not collect your card number.
           </p>
 
           <h2>How we use information</h2>

@@ -82,7 +82,9 @@ export default function WebsiteChat() {
     sequence = useRef(0),
     applied = useRef(0);
   const hidden =
-    pathname.startsWith("/control-room") || pathname.startsWith("/apply");
+    pathname.startsWith("/control-room") ||
+    pathname.startsWith("/apply") ||
+    pathname === "/payments";
   const apply = useCallback((value: ChatSnapshot | null, seq: number) => {
     if (seq >= applied.current) {
       applied.current = seq;

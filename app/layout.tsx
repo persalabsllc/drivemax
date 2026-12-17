@@ -61,7 +61,7 @@ function HeaderLinks() {
         ),
       )}
       <Link href="/payments" className="button button-small button-outline">
-        Payment help
+        Make a payment
       </Link>
     </>
   );
@@ -157,7 +157,7 @@ export default function RootLayout({
               <Link href="/sell-your-car">Sell your car</Link>
               <Link href="/apply">Financing request</Link>
               <Link href="/warranty">Warranty & protection</Link>
-              <Link href="/payments">Payment help</Link>
+              <Link href="/payments">Make a payment</Link>
             </div>
             <div className="footer-column">
               <h2>Dealership</h2>

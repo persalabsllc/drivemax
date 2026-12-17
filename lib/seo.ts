@@ -83,8 +83,8 @@ export const PUBLIC_PAGES = [
   },
   {
     path: "/payments",
-    label: "Payment help",
-    description: "Get help with an existing Drive Max account.",
+    label: "Make a payment",
+    description: "Pay by card through Stripe with your Drive Max reference number.",
   },
   {
     path: "/privacy-policy",

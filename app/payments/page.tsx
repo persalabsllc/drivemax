@@ -1,49 +1,56 @@
+import { ArrowRight, CreditCard, LockKeyhole, Phone } from "lucide-react";
+import { STRIPE_PAYMENT_URL } from "../../lib/payment-link";
 import { pageMetadata } from "../../lib/seo";
-import Link from "next/link";
-import { ArrowRight, CreditCard, Mail } from "lucide-react";
 
 export const metadata = pageMetadata({
-  title: "Payment Help",
-  description: "Payment help for existing Drive Max Used Cars customers.",
+  title: "Make a payment",
+  description:
+    "Make a one-time card payment to Drive Max Used Cars through Stripe. Have your Drive Max reference number ready.",
   path: "/payments",
 });
 
 export default function PaymentsPage() {
   return (
     <>
-      <section className="subpage-hero">
+      <section className="subpage-hero payment-hero">
         <div className="container">
-          <span className="kicker kicker-on-dark">Existing customers</span>
-          <h1>Payment help, without the guesswork.</h1>
+          <span className="kicker kicker-on-dark">
+            <CreditCard size={20} aria-hidden="true" /> One-time payment
+          </span>
+          <h1>Make a payment</h1>
           <p>
-            Online payments aren’t available through the website yet. Contact
-            Drive Max and we’ll help with your account.
+            On Stripe’s checkout page, enter your payment amount in USD, email
+            address, card details and the{" "}
+            <strong>required reference number</strong> from Drive Max.
           </p>
+          <a
+            className="button button-light"
+            href={STRIPE_PAYMENT_URL}
+            rel="noreferrer"
+          >
+            Continue to Stripe <ArrowRight size={19} aria-hidden="true" />
+          </a>
         </div>
       </section>
-      <section className="page-section page-section-muted">
-        <div className="container">
-          <div className="payment-panel">
-            <div className="payment-panel-icon">
-              <CreditCard aria-hidden="true" size={38} />
-            </div>
-            <h2>Need help with a payment?</h2>
+      <section className="container payment-support">
+        <div>
+          <Phone size={23} aria-hidden="true" />
+          <div>
+            <h2>Missing your reference number?</h2>
             <p>
-              Email us with your name and the best way to reach you. We’ll
-              follow up with the appropriate payment instructions.
+              Call <a href="tel:+12525410040">(252) 541-0040</a> before paying.
+              We’ll help you confirm the right number.
             </p>
-            <div className="button-row">
-              <a
-                className="button button-primary"
-                href="mailto:sales@drivemaxusedcars.com?subject=Drive%20Max%20payment%20help"
-              >
-                <Mail aria-hidden="true" size={18} />
-                Email for payment help
-              </a>
-              <Link className="button button-secondary" href="/contact">
-                Contact options <ArrowRight aria-hidden="true" size={18} />
-              </Link>
-            </div>
+          </div>
+        </div>
+        <div>
+          <LockKeyhole size={23} aria-hidden="true" />
+          <div>
+            <h2>Protect your card details</h2>
+            <p>
+              Enter your card details only on Stripe. Never send them by email,
+              text or chat.
+            </p>
           </div>
         </div>
       </section>

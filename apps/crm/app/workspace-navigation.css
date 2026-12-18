@@ -94,7 +94,17 @@
 .queue-actions {
   display: grid;
   justify-items: end;
-  gap: 8px;
+  gap: 5px;
+}
+.queue-actions .queue-dismiss {
+  min-height: 30px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: #586579;
+}
+.queue-actions .queue-dismiss:is(:hover, :focus-visible) {
+  color: var(--ink);
+  background: #edf0f5;
 }
 .today-queue .work-person strong {
   overflow-wrap: anywhere;
@@ -123,9 +133,27 @@
   .queue-actions {
     justify-items: start;
   }
+  .queue-actions .queue-dismiss {
+    min-height: 42px;
+  }
   .drill-row {
     align-items: flex-start;
     flex-direction: column;
+  }
+}
+@media (max-width: 640px) {
+  .today-queue .work-row {
+    grid-template-columns: 32px minmax(0, 1fr);
+  }
+  .today-queue .work-person,
+  .today-queue .queue-actions {
+    grid-column: 2;
+  }
+  .today-queue .queue-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
   }
 }
 
@@ -152,6 +180,18 @@
 .next-appointment > span {
   color: #475569;
   font-size: 12px;
+}
+@media (max-width: 640px) {
+  .today-queue .next-appointment {
+    display: grid;
+    width: 100%;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 4px 10px;
+    overflow-wrap: anywhere;
+  }
+  .today-queue .next-appointment > span:first-child {
+    grid-column: 1 / -1;
+  }
 }
 
 .score-measures {

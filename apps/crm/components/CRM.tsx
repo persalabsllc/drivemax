@@ -33,7 +33,8 @@ import { ManagementReports } from "./ManagementReports";
 import { ServiceWorkspace } from "./ServiceWorkspace";
 import { ProtectionWorkspace } from "./ProtectionWorkspace";
 import { MoneyOwed } from "./MoneyOwed";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
+import { visibleQueueAlerts } from "../lib/today-queue";
 import { WorkspaceSettings } from "./WorkspaceSettings";
 import { readSettingsSection, type SettingsSection } from "../lib/settings-sections";
 import { WorkspaceSearch } from "./WorkspaceSearch";
@@ -194,6 +195,7 @@ export default function CRM({
     null,
   );
   const alerts = useAttention(ws, demo, busy);
+  const bellFeed = useMemo(() => visibleQueueAlerts(ws, alerts.feed), [ws, alerts.feed]);
   const sidebar=useRef<HTMLElement>(null), menuButton=useRef<HTMLButtonElement>(null);
   const [smallScreen,setSmallScreen]=useState(false);
   useEffect(()=>{
@@ -515,6 +517,38 @@ export default function CRM({
       setBusy(false);
     }
   }
+  async function changeQueueDismissal(key: string, dismissed: boolean) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      if (!demo) {
+        const response = await fetch("/api/attention", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ key, dismissed }),
+        });
+        if (!response.ok || !(await response.json()).ok) {
+          setError(response.status === 401
+            ? "Sign in again to update your queue."
+            : "Could not update your queue. Please try again.");
+          return;
+        }
+      }
+      setWs((previous) => {
+        const keys = new Set(previous.queue_dismissals);
+        if (dismissed) keys.add(key);
+        else keys.delete(key);
+        return { ...previous, attention: alerts.feed, queue_dismissals: [...keys] };
+      });
+      setToast(dismissed ? "Dismissed from your queue" : "Restored to your queue");
+      setTimeout(() => setToast(""), 3500);
+    } catch {
+      setError("Could not confirm the queue change. Refresh or try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
   async function openAttention(item: AttentionItem) {
     if (item.kind === "chat") {
       navigate("Website chat",item.id);
@@ -803,7 +837,7 @@ export default function CRM({
             <div className="topbar-actions">
               <WorkspaceSearch ws={ws} onSelect={openHit}/>
               <AttentionBell
-                feed={alerts.feed}
+                feed={bellFeed}
                 error={alerts.error}
                 busy={busy}
                 onOpen={openAttention}
@@ -1078,6 +1112,7 @@ export default function CRM({
                   />
                 </div>
                 <WorkToday ws={ws} feed={alerts.feed} filter={todayFilter} scope={todayScope} onFilter={changeQueue}
+                   busy={busy} onDismiss={changeQueueDismissal}
                    onCustomer={openCustomer} onAppointment={setAppointmentDialog} onTask={setAttentionTask} onAlert={openAttention} onRecord={navigate}
                    onReview={item=>{if(item.kind!=="task"&&item.kind!=="chat") void run({type:"review_attention",kind:item.kind,id:item.id},"Alert reviewed");}}/>
                 {alerts.error && <p role="alert" className="form-error">{alerts.error} <button className="text-btn" onClick={alerts.reload}>Retry alerts</button></p>}

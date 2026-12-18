@@ -8,6 +8,7 @@ import { type Workspace } from "./model";
 import { emailConnection } from "./messaging";
 import { readWorkspaceRecords } from "./workspace-records";
 import { readIdleState } from "./idle-server";
+import { readQueueDismissals } from "./queue-receipts";
 export const ready = () =>
   !!(
     process.env.NEXT_PUBLIC_SUPABASE_URL &&
@@ -106,6 +107,7 @@ export async function workspace(
     emailSignature,
     connection,
     workflowHealth,
+    queueDismissals,
   ] = await Promise.all([
     d.from("dmcrm_orgs").select("id,name,slug,staffed_hours,staffed_hours_revision").eq("id", s.org_id).single(),
     feed,
@@ -137,6 +139,7 @@ export async function workspace(
           .eq("org_id", s.org_id)
           .maybeSingle()
       : { data: null },
+    readQueueDismissals(d, s).catch(() => null),
   ]);
   if (orgResult.error) throw new Error("Dealership unavailable");
   const org = orgResult.data;
@@ -147,6 +150,7 @@ export async function workspace(
   return restrictWorkspace({
     org,
     attention: alerts,
+    queue_dismissals: queueDismissals,
     website_inventory: websiteInventory.data,
     email_settings: emailSettings.data ?? undefined,
     email_signature: emailSignature.data,

@@ -1,6 +1,6 @@
 "use client";
 import { useMemo, useState } from "react";
-import { ArrowUpRight, Clock } from "lucide-react";
+import { ArrowUpRight, Clock, Undo2, X } from "lucide-react";
 import {
   canManage,
   myStaffId,
@@ -10,7 +10,7 @@ import {
 } from "../lib/model";
 import type { AttentionFeed, AttentionItem } from "../lib/attention";
 import { type Appointment, appointmentTime } from "../lib/appointments";
-import { todayQueue, type TodayItem } from "../lib/today-queue";
+import { queueItemKey, todayQueueGroups, type TodayItem } from "../lib/today-queue";
 import type { ProfileTab, WorkspaceView } from "../lib/workspace-navigation";
 import { Avatar, Empty } from "./ui";
 const categories = {
@@ -54,6 +54,8 @@ export function WorkToday({
   onAlert,
   onReview,
   onRecord,
+  busy,
+  onDismiss,
 }: {
   ws: Workspace;
   feed: AttentionFeed;
@@ -66,13 +68,23 @@ export function WorkToday({
   onAlert: (a: AttentionItem) => void;
   onReview: (a: AttentionItem) => void;
   onRecord: (view: WorkspaceView, id: string) => void;
+  busy: boolean;
+  onDismiss: (key: string, dismissed: boolean) => void;
 }) {
   const [limit, setLimit] = useState(35);
-  const rows = useMemo(() => todayQueue(ws, feed, scope), [ws, feed, scope]);
+  const { active, dismissed } = useMemo(
+    () => todayQueueGroups(ws, feed, scope),
+    [ws, feed, scope],
+  );
+  const restoring = filter === "dismissed";
+  const hiddenAppointments = new Set(dismissed.map((row) => row.appointment_id));
+  const lostDeals = new Set(ws.opportunities.filter((o) => o.status === "lost").map((o) => o.id));
   const nextAppointment = (ws.appointments ?? [])
     .filter(
       (a) =>
         (a.status === "scheduled" || a.status === "confirmed") &&
+        !hiddenAppointments.has(a.id) &&
+        (!a.opportunity_id || !lostDeals.has(a.opportunity_id)) &&
         Date.parse(a.starts_at) >= Date.now() &&
         (canManage(ws.member.role)
           ? scope === "all" ||
@@ -80,7 +92,9 @@ export function WorkToday({
           : a.assigned_to === myStaffId(ws)),
     )
     .sort((a, b) => a.starts_at.localeCompare(b.starts_at))[0];
-  const matches = rows.filter((r) => filter === "all" || r.kind === filter);
+  const matches = restoring
+    ? dismissed
+    : active.filter((r) => filter === "all" || r.kind === filter);
   function action(r: TodayItem) {
     if (r.alert) return onAlert(r.alert);
     if (r.channel === "Website chat" && r.recordId)
@@ -123,12 +137,29 @@ export function WorkToday({
       <div className="section-heading">
         <div>
           <h2>Priority queue</h2>
-          <p>
-            {matches.length} {matches.length === 1 ? "action" : "actions"}
-            {filter !== "all" ? " in this view" : ""}
+          <p aria-live="polite">
+            {restoring
+              ? "Restore an open item to your queue."
+              : `${matches.length} ${matches.length === 1 ? "action" : "actions"}${filter !== "all" ? " in this view" : ""}`}
           </p>
         </div>
+        {(restoring || dismissed.length > 0) && (
+          <button
+            className="btn small"
+            onClick={() => {
+              setLimit(35);
+              onFilter(restoring ? "all" : "dismissed", scope);
+            }}
+          >
+            {restoring ? "Back to queue" : `Dismissed (${dismissed.length})`}
+          </button>
+        )}
       </div>
+      {ws.queue_dismissals === null && (
+        <p className="form-error" role="alert">
+          Your dismissals could not load. Refresh the workspace to try again.
+        </p>
+      )}
       <div className="work-toolbar">
         <label>
           Show
@@ -151,6 +182,7 @@ export function WorkToday({
                   {v}
                 </option>
               ))}
+            <option value="dismissed">Dismissed ({dismissed.length})</option>
           </select>
         </label>
         {canManage(ws.member.role) && (
@@ -175,7 +207,7 @@ export function WorkToday({
           </label>
         )}
       </div>
-      {nextAppointment && (
+      {!restoring && nextAppointment && (
         <button
           className="next-appointment"
           onClick={() => onAppointment(nextAppointment)}
@@ -191,8 +223,8 @@ export function WorkToday({
       )}
       {!matches.length && (
         <Empty
-          title="You're caught up here"
-          body="There are no outstanding items for these filters."
+          title={restoring ? "No dismissed items" : "You're caught up here"}
+          body={restoring ? "Return to the queue to see active work." : "There are no outstanding items for these filters."}
         />
       )}
       <div className="work-list">
@@ -226,18 +258,30 @@ export function WorkToday({
                 </small>
               </div>
               <div className="queue-actions">
-                <button className="btn small" onClick={() => action(r)}>
+                <button className="btn small" disabled={busy} onClick={() => action(r)}>
                   {actions[r.kind]}
                   <ArrowUpRight size={14} />
                 </button>
-                {r.alert && !["task", "chat"].includes(r.alert.kind) && (
+                {!restoring && r.alert && !["task", "chat"].includes(r.alert.kind) && (
                   <button
                     className="text-btn"
+                    disabled={busy}
                     onClick={() => onReview(r.alert!)}
                   >
                     Mark reviewed
                   </button>
                 )}
+                <button
+                  type="button"
+                  className="text-btn queue-dismiss"
+                  disabled={busy || ws.queue_dismissals === null}
+                  aria-label={`${restoring ? "Restore" : "Dismiss"} ${r.title} for ${label}`}
+                  title={restoring ? "Restore to your priority queue" : "Hide from your queue only. The original record stays open."}
+                  onClick={() => onDismiss(queueItemKey(r), !restoring)}
+                >
+                  {restoring ? <Undo2 size={14} /> : <X size={14} />}
+                  {restoring ? "Restore" : "Dismiss"}
+                </button>
               </div>
             </article>
           );

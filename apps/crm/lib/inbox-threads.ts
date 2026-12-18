@@ -12,8 +12,13 @@ export type InboxThread = {
   customerId?: string;
   opportunityId?: string;
   chatId?: string;
+  messageId?: string;
 };
-export function inboxThreads(ws: Workspace, query = ""): InboxThread[] {
+export function inboxThreads(
+  ws: Workspace,
+  query = "",
+  includeInbound?: (customerId: string, opportunityId: string | null, at: string) => boolean,
+): InboxThread[] {
   const rows: InboxThread[] = [];
   for (const customer of ws.customers) {
     if (
@@ -35,6 +40,7 @@ export function inboxThreads(ws: Workspace, query = ""): InboxThread[] {
       );
       const contacts = [
         ...messages.map((m) => ({
+          id: m.id,
           at:
             m.direction === "outbound" &&
             ["sent", "delivered"].includes(m.status)
@@ -53,6 +59,7 @@ export function inboxThreads(ws: Workspace, query = ""): InboxThread[] {
               m.created_by !== "00000000-0000-4000-8000-000000000000"),
         })),
         ...facebook.map((m) => ({
+          id: m.id,
           at: m.received_at,
           text: m.body,
           opportunity: m.opportunity_id,
@@ -68,6 +75,7 @@ export function inboxThreads(ws: Workspace, query = ""): InboxThread[] {
                 a.kind === channel),
           )
           .map((a) => ({
+            id: a.id,
             at: a.created_at,
             text: a.body,
             opportunity: a.opportunity_id,
@@ -80,6 +88,7 @@ export function inboxThreads(ws: Workspace, query = ""): InboxThread[] {
       const unanswered = contacts.find(
         (inbound) =>
           inbound.inbound &&
+          (!includeInbound || includeInbound(customer.id, inbound.opportunity ?? null, inbound.at)) &&
           !contacts.some(
             (response) =>
               response.answered &&
@@ -110,6 +119,7 @@ export function inboxThreads(ws: Workspace, query = ""): InboxThread[] {
         at: display.at,
         text: display.text,
         waiting,
+        messageId: unanswered?.id,
         customerId: customer.id,
         opportunityId: display.opportunity ?? undefined,
       });

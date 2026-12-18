@@ -7,6 +7,7 @@ import { visibleTitle } from "./workspace-navigation";
 import { serviceOpen } from "./service";
 import { receivableRows } from "./business";
 import { vehicleName } from "./vehicles";
+import { lostQueueFilter } from "./queue-loss";
 
 export type TodayItem = Omit<WorkItem, "kind" | "channel"> & {
   kind:
@@ -19,29 +20,84 @@ export type TodayItem = Omit<WorkItem, "kind" | "channel"> & {
   alert?: AttentionItem;
   channel?: InboxChannel;
   recordId?: string;
+  messageId?: string;
+  leadAlert?: AttentionItem;
+  revision?: number;
   label?: string;
 };
+
+function alertQueueKey(alert: AttentionItem) {
+  if (alert.kind === "reply" || alert.kind === "facebook") return alert.key;
+  if (alert.kind === "task") return `task:${alert.id}:${alert.created_at.slice(0, 10)}`;
+  return `${alert.key}:${Date.parse(alert.created_at)}`;
+}
+
+// Keep the notification badge in sync without marking a conversation read,
+// removing an open task, or altering what the next staff member sees.
+export function visibleQueueAlerts(ws: Workspace, feed: AttentionFeed): AttentionFeed {
+  const keep = lostQueueFilter(ws);
+  const receipts = new Set(ws.queue_dismissals);
+  const items = feed.items.filter((alert) =>
+    !receipts.has(alertQueueKey(alert)) &&
+    keep({
+      kind: "alert",
+      alert,
+      customer_id: alert.customer_id,
+      opportunity_id: alert.opportunity_id,
+      at: alert.created_at,
+    }),
+  );
+  return { ...feed, items, total: Math.max(items.length, feed.total - (feed.items.length - items.length)) };
+}
+
+// Use the specific event, never just the customer or the conversation.
+// Feed alerts may arrive before the workspace has loaded the same message.
+export function queueItemKey(row: TodayItem) {
+  const at = Date.parse(row.at);
+  if (row.messageId)
+    return `${row.channel === "facebook" ? "facebook" : "reply"}:${row.messageId}`;
+  if (row.channel === "Website chat") return `chat:${row.recordId}:${at}`;
+  const alert = row.alert ?? row.leadAlert;
+  if (alert) return alertQueueKey(alert);
+  // A late evening appointment with a task may land on the next UTC day.
+  if (row.task_id) return `task:${row.task_id}:${dayKey(row.at)}`;
+  // Escalations such as an expiring tag becoming expired need fresh attention.
+  return `${row.key}:${at}:${row.revision ?? row.priority}`;
+}
+
 export function todayQueue(
   ws: Workspace,
   feed: AttentionFeed,
   scope: string,
   now = new Date(),
 ): TodayItem[] {
+  return todayQueueGroups(ws, feed, scope, now).active;
+}
+
+export function todayQueueGroups(
+  ws: Workspace,
+  feed: AttentionFeed,
+  scope: string,
+  now = new Date(),
+) {
   const today = dayKey(now),
-    manager = canManage(ws.member.role);
-  const salesRows = workToday(ws, now, scope).filter(
-      (row) => row.kind !== "reply",
-    ),
-    rows: TodayItem[] = [...salesRows];
+    manager = canManage(ws.member.role),
+    keep = lostQueueFilter(ws);
+  const rows: TodayItem[] = workToday(ws, now, scope).filter(
+    (row) => row.kind !== "reply",
+  );
   const opportunities = new Map(ws.opportunities.map((o) => [o.id, o]));
   const customers = new Map(ws.customers.map((c) => [c.id, c]));
   const allowed = (owner: string | null | undefined) =>
     !manager ||
     scope === "all" ||
     (scope === "unassigned" ? !owner : owner === scope);
-  const waiting = inboxThreads({ ...ws, attention: feed }).filter(
-    (t) => t.waiting,
-  );
+  const waiting = inboxThreads(
+    { ...ws, attention: feed },
+    "",
+    (customer_id, opportunity_id, at) =>
+      keep({ kind: "reply", customer_id, opportunity_id, at }),
+  ).filter((t) => t.waiting);
   for (const t of waiting) {
     // The shared chat queue is visible to staff; a private customer task follows its owner.
     if (
@@ -61,6 +117,7 @@ export function todayQueue(
       at: t.at,
       priority: 0,
       channel: t.channel,
+      messageId: t.messageId,
       recordId: t.chatId,
       customer_id: t.customerId ?? null,
       opportunity_id: t.opportunityId ?? null,
@@ -90,9 +147,14 @@ export function todayQueue(
           ((r.kind === "lead" && ["website", "lead"].includes(alert.kind)) ||
             (r.kind === "reply" &&
               (alert.kind === "reply" || alert.kind === "facebook") &&
-              r.channel === alert.channel))),
+              r.channel === alert.channel &&
+              (r.messageId === alert.id ||
+                Date.parse(r.at) >= Date.parse(alert.created_at))))),
     );
-    if (existing) continue;
+    if (existing) {
+      if (existing.kind === "lead") existing.leadAlert ??= alert;
+      continue;
+    }
     rows.push({
       key: `alert:${alert.key}`,
       kind: "alert",
@@ -130,6 +192,7 @@ export function todayQueue(
       rows.push({
         ...base,
         key: `title:${c.id}`,
+        revision: c.revision,
         title:
           dates[0] === c.filing_due_on
             ? "Title filing due"
@@ -162,6 +225,7 @@ export function todayQueue(
       )
         rows.push({
           key: `service:${o.id}`,
+          revision: o.revision,
           kind: "service",
           recordId: o.id,
           label: o.customer_name || o.vehicle,
@@ -192,6 +256,7 @@ export function todayQueue(
         .sort();
       rows.push({
         key: `money:${row.sale.id}`,
+        revision: row.plan?.revision,
         kind: "receivable",
         recordId: row.sale.opportunity_id,
         customer_id: row.sale.customer_id,
@@ -219,6 +284,7 @@ export function todayQueue(
         continue;
       rows.push({
         key: `prep:${v.id}`,
+        revision: p.revision,
         kind: "inventory",
         recordId: v.id,
         label: vehicleName(v),
@@ -234,10 +300,19 @@ export function todayQueue(
       });
     }
   }
-  return rows.sort(
+  rows.sort(
     (a, b) =>
       a.priority - b.priority ||
       a.at.localeCompare(b.at) ||
       a.key.localeCompare(b.key),
   );
+  const receipts = new Set(ws.queue_dismissals);
+  const active: TodayItem[] = [], dismissed: TodayItem[] = [];
+  // Partition only after deduplication so a second source cannot bring a
+  // dismissed task or thread back as a standalone alert.
+  for (const row of rows) {
+    if (!keep(row)) continue;
+    (receipts.has(queueItemKey(row)) ? dismissed : active).push(row);
+  }
+  return { active, dismissed };
 }

@@ -1,5 +1,6 @@
 import { managementTables, deskingTables } from "../lib/workspace-permissions";
 import { createClient } from "@supabase/supabase-js";
+import { readQueueDismissals } from "../lib/queue-receipts";
 import { readFile } from "node:fs/promises";
 import { configuredCheckBank } from "../lib/company-check-bank-config";
 import { buildCompanyCheckPdf, sampleCheck } from "../lib/company-check-pdf";
@@ -29,6 +30,8 @@ async function main() {
       .single();
     if (error || !staff)
       throw new Error("Workspace verification owner unavailable");
+    await readQueueDismissals(d, staff);
+    console.log("Verified personal priority queue access.");
     const { data: member, error: memberError } = await d
       .from("dmcrm_members")
       .select("name")

@@ -359,6 +359,8 @@ export type Workspace = {
   website_inventory?: WebsiteInventoryLink[];
   facebook_messages?: FacebookMessage[];
   attention?: AttentionFeed;
+  /** Personal queue receipts. A failed read must not block the rest of the CRM. */
+  queue_dismissals?: string[] | null;
   /** Demo-only per-user acknowledgements. */
   attention_reviewed?: string[];
   /** In-memory retry keys used only by the demo; live conversions stay server-side. */
